@@ -33,7 +33,11 @@ class Settings(BaseSettings):
     ENVIRONMENT: Environment = "development"
     DEBUG: bool = False
     API_V1_PREFIX: str = "/api/v1"
-    DATABASE_URL: str = "postgresql+psycopg://localhost:5432/vyra"
+    DATABASE_URL: str = "postgresql+psycopg://vyra_app@localhost:5432/vyra_db"
+    DB_POOL_SIZE: int = Field(default=5, ge=1)
+    DB_MAX_OVERFLOW: int = Field(default=10, ge=0)
+    DB_POOL_TIMEOUT: int = Field(default=30, ge=1)
+    DB_POOL_RECYCLE: int = Field(default=1800, ge=1)
     LOG_LEVEL: LogLevel = "INFO"
     CORS_ORIGINS: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: list(_DEFAULT_CORS_ORIGINS)

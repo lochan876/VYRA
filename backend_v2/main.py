@@ -11,6 +11,7 @@ from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
+from app.db.session import dispose_engine
 
 logger = get_logger(__name__)
 
@@ -25,6 +26,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         settings.ENVIRONMENT,
     )
     yield
+    dispose_engine()
     logger.info("Application shutdown complete")
 
 

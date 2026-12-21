@@ -8,3 +8,7 @@ class HealthResponse(BaseModel):
     application: str = Field(examples=["VYRA API"])
     version: str = Field(examples=["2.0.0"])
     environment: str = Field(examples=["development"])
+
+
+class ReadinessResponse(HealthResponse):
+    database: str = Field(examples=["ok"])
