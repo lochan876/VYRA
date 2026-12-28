@@ -1,4 +1,3 @@
-
 {
   "brand": "VYRA",
   "networks": [
@@ -6,10 +5,11 @@
       "name": "vyra_medical_intelligence",
       "front_man": "vyra_front_agent",
       "hocon": "./vyra_medical_intelligence.network.json",
-      "description": "VYRA explains supplied medical report text using evidence-grounded language.",
+      "description": "VYRA medical intelligence network for explaining supplied medical report text.",
       "tags": [
         "medical-intelligence",
-        "report-explanation"
+        "report-explanation",
+        "vyra"
       ],
       "sample_queries": [
         "Explain the terminology in this synthetic medical report.",
@@ -18,10 +18,51 @@
       ]
     }
   ],
+  "llm_router": {
+    "base_url": "browser://webllm",
+    "mock": false,
+    "byok_router": "https://api.openai.com/v1"
+  },
   "allowed_peers": [],
   "peer_policy": {
     "mode": "closed",
     "deny_origins": [],
-    "note": "VYRA does not contact external agent networks in its initial release."
+    "note": "VYRA contacts no external agent networks in its initial release. Any future third-party contact requires explicit user approval in the runtime."
+  },
+  "agent_mcp": {
+    "protocol": "vyra-agent-mcp/v1",
+    "network": "vyra_medical_intelligence",
+    "front_man": "vyra_front_agent",
+    "available": false,
+    "reason": "Static bundle; a public MCP facade requires an application host and is not provided in Phase 3."
+  },
+  "theme": {
+    "primary": "#113725"
+  },
+  "linking": {
+    "protocol": "vyra-link/v1",
+    "exports": [
+      {
+        "network": "vyra_medical_intelligence",
+        "front_man": "vyra_front_agent",
+        "aliases": [
+          "vyra_medical_intelligence",
+          "vyra_front_agent"
+        ],
+        "url": "vyra_medical_intelligence"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
   }
 }

@@ -1,0 +1,7 @@
+{
+  "protocol": "vyra-agent-mcp/v1",
+  "network": "vyra_medical_intelligence",
+  "front_man": "vyra_front_agent",
+  "available": false,
+  "reason": "Static bundle; a public MCP facade requires an application host and is not provided in Phase 3."
+}

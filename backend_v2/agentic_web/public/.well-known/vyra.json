@@ -1,0 +1,18 @@
+{
+  "protocol": "vyra-link/v1",
+  "exports": [
+    {
+      "network": "vyra_medical_intelligence",
+      "front_man": "vyra_front_agent",
+      "aliases": [
+        "vyra_medical_intelligence",
+        "vyra_front_agent"
+      ],
+      "url": "vyra_medical_intelligence"
+    }
+  ],
+  "imports": [],
+  "link_updates": {
+    "mode": "browser-local"
+  }
+}

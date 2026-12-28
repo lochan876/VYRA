@@ -2,9 +2,11 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.api.health import router as health_router
 from app.api.router import api_router
@@ -48,6 +50,16 @@ def create_app() -> FastAPI:
     application.include_router(api_router, prefix=settings.API_V1_PREFIX)
     # Root-level availability endpoint, independent of the versioned API.
     application.include_router(health_router)
+
+    # Phase 3 Agentic Web publication: serve the generated static artifacts
+    # (agent-manifest.json, network JSON, links, discovery files) from
+    # agentic_web/public so they are retrievable over local HTTP. The mount
+    # is added after the API routes, so API paths keep precedence. Regenerate
+    # the artifacts with agentic_web/tools/build_publication.py; do not edit
+    # the generated files by hand.
+    publication_dir = Path(__file__).resolve().parent / "agentic_web" / "public"
+    if publication_dir.is_dir():
+        application.mount("/", StaticFiles(directory=publication_dir, html=False))
 
     register_exception_handlers(application)
 

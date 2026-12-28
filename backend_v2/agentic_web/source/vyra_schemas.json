@@ -1,0 +1,126 @@
+{
+  "description": "VYRA Phase 3 interface schemas. The two input schemas are the normative contract and must exactly match the function parameters declared in vyra_medical_intelligence.hocon; the publication pipeline rejects any drift. The two output schemas declare the structured contracts that later runtime phases validate; Neuro SAN function parameters describe inputs only, so outputs are declared here and mirrored in the specialist instructions instead of inventing a network configuration key.",
+  "front_agent_input": {
+    "type": "object",
+    "properties": {
+      "request": {
+        "type": "string",
+        "description": "The user's request in natural language. When the user asks about supplied report text, this single text value must contain the user's question and the exact supplied report text in a clearly delimited section."
+      }
+    },
+    "required": [
+      "request"
+    ]
+  },
+  "specialist_input": {
+    "type": "object",
+    "properties": {
+      "request": {
+        "type": "string",
+        "description": "A single text value containing the user's question and the exact supplied report text in a clearly delimited section. This is the only input field; the specialist cannot see the wider conversation."
+      }
+    },
+    "required": [
+      "request"
+    ]
+  },
+  "specialist_output": {
+    "type": "object",
+    "properties": {
+      "summary": {
+        "type": "string"
+      },
+      "findings": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "unit": {
+              "type": "string"
+            },
+            "explanation": {
+              "type": "string"
+            },
+            "source_excerpt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "label",
+            "value",
+            "unit",
+            "explanation",
+            "source_excerpt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "terminology_explanations": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "term": {
+              "type": "string"
+            },
+            "explanation": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "term",
+            "explanation"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "uncertainties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "safety_note": {
+        "type": "string",
+        "description": "Exactly: Educational and informational extraction of supplied text only. This is not a medical diagnosis, clinical interpretation, or treatment recommendation."
+      }
+    },
+    "required": [
+      "summary",
+      "findings",
+      "terminology_explanations",
+      "uncertainties",
+      "safety_note"
+    ],
+    "additionalProperties": false
+  },
+  "front_agent_output": {
+    "type": "object",
+    "description": "Interface contract for the front agent final response. The browser runtime presents front-agent output as response text; structured validation and presentation of this envelope belong to later runtime phases.",
+    "properties": {
+      "response": {
+        "type": "string"
+      },
+      "uncertainties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "safety_note": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "response",
+      "safety_note"
+    ],
+    "additionalProperties": false
+  }
+}
