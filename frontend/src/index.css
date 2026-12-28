@@ -1,0 +1,45 @@
+@import '@fontsource/cormorant-garamond/400.css';
+@import '@fontsource/cormorant-garamond/500.css';
+@import '@fontsource/cormorant-garamond/600.css';
+@import '@fontsource/inter-tight/400.css';
+@import '@fontsource/inter-tight/500.css';
+@import '@fontsource/inter-tight/600.css';
+
+:root {
+  --bg-ivory: #f2efe6;
+  --fg-forest: #1f3629;
+  --accent-sage: #5c7868;
+  --deep-botanical: #113725;
+  --surface-card: rgba(242, 239, 230, 0.88);
+  --surface-dark: #113725;
+  --border-sage: rgba(92, 120, 104, 0.28);
+  --font-serif: 'Cormorant Garamond', Georgia, serif;
+  --font-sans: 'Inter Tight', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-ivory);
+  color: var(--fg-forest);
+  font-family: var(--font-sans);
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input {
+  font-family: inherit;
+}

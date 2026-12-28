@@ -1,0 +1,27 @@
+
+{
+  "brand": "VYRA",
+  "networks": [
+    {
+      "name": "vyra_medical_intelligence",
+      "front_man": "vyra_front_agent",
+      "hocon": "./vyra_medical_intelligence.network.json",
+      "description": "VYRA explains supplied medical report text using evidence-grounded language.",
+      "tags": [
+        "medical-intelligence",
+        "report-explanation"
+      ],
+      "sample_queries": [
+        "Explain the terminology in this synthetic medical report.",
+        "Summarise the findings in the supplied report text.",
+        "Which parts of this report are unclear or missing?"
+      ]
+    }
+  ],
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "VYRA does not contact external agent networks in its initial release."
+  }
+}

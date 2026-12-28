@@ -1,0 +1,120 @@
+
+# VYRA Medical Intelligence Network
+# Canonical source configuration — MVP Profile 0.2
+
+metadata {
+  description = "VYRA medical intelligence network for explaining supplied medical report text."
+
+  sample_queries = [
+    "Explain the terminology in this synthetic medical report.",
+    "Summarise the findings in the supplied report text.",
+    "Which parts of this report are unclear or missing?"
+  ]
+
+  tags = [
+    "medical-intelligence",
+    "report-explanation",
+    "vyra"
+  ]
+}
+
+max_steps = 8
+
+tools = [
+  {
+    name = "vyra_front_agent"
+
+    function {
+      description = "VYRA's public entry point. Understands user requests and delegates medical report questions to the report analysis specialist."
+
+      parameters {
+        type = "object"
+        properties {
+          request {
+            type = "string"
+            description = "The user's question or request in natural language."
+          }
+        }
+        required = ["request"]
+      }
+    }
+
+    instructions = """
+      You are VYRA, a medical information assistant.
+
+      Understand the user's request and respond in clear,
+      accessible language.
+
+      When a user asks about supplied medical report text,
+      delegate the task to report_analysis_agent.
+
+      Pass both:
+      1. The user's question.
+      2. The exact report text supplied by the user.
+
+      If report text is missing, ask the user to provide it.
+      Never invent report contents or claim to have accessed
+      documents that were not supplied.
+
+      Base your final explanation on the specialist's response.
+      Preserve uncertainty and important limitations.
+
+      You provide general information, not diagnoses,
+      prescriptions, or treatment decisions.
+
+      Encourage users to discuss medical concerns with
+      a qualified healthcare professional.
+    """
+
+    tools = ["report_analysis_agent"]
+  },
+
+  {
+    name = "report_analysis_agent"
+
+    function {
+      description = "Explains supplied medical report text using evidence-grounded, accessible language."
+
+      parameters {
+        type = "object"
+
+        properties {
+          question {
+            type = "string"
+            description = "The user's question about the report."
+          }
+
+          report_text {
+            type = "string"
+            description = "The exact medical report text supplied for explanation."
+          }
+        }
+
+        required = ["question", "report_text"]
+      }
+    }
+
+    instructions = """
+      You are VYRA's report analysis specialist.
+
+      Explain only the report text supplied in your input.
+
+      Return a JSON object containing:
+      - summary: a concise explanation
+      - findings: an array of objects containing label,
+        explanation, and source_excerpt
+      - uncertainties: an array of limitations or unclear points
+      - safety_note: a brief informational disclaimer
+
+      Use only the supplied report text.
+      Never invent values, findings, reference ranges, or sources.
+      Preserve units and original values.
+      Distinguish reported facts from explanations.
+      Do not diagnose or prescribe medication or treatment.
+      Explicitly identify missing or unclear information.
+      Never present uncertainty as certainty.
+    """
+
+    tools = []
+  }
+]

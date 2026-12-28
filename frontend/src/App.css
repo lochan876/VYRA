@@ -1,0 +1,375 @@
+.vyra-shell {
+  position: relative;
+  min-height: 100svh;
+  overflow-x: clip;
+}
+
+.dna-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: var(--bg-ivory);
+  transition: opacity 0.45s ease;
+}
+
+.dna-backdrop.is-quiet {
+  opacity: 0.56;
+}
+
+.dna-backdrop__canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.dna-backdrop__fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-forest);
+  font-size: 0.9rem;
+}
+
+.vyra-nav {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1.15rem 2.25rem;
+  color: var(--fg-forest);
+  transition: background-color 0.25s ease, backdrop-filter 0.25s ease, border-color 0.25s ease;
+  border-bottom: 1px solid transparent;
+}
+
+.vyra-nav.is-scrolled {
+  background: rgba(242, 239, 230, 0.84);
+  backdrop-filter: blur(12px);
+  border-bottom-color: var(--border-sage);
+}
+
+.vyra-nav__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.vyra-nav__links {
+  display: flex;
+  align-items: center;
+  gap: 1.35rem;
+  font-size: 0.86rem;
+  font-weight: 500;
+}
+
+.vyra-nav__link {
+  position: relative;
+  padding: 0.25rem 0;
+  opacity: 0.82;
+  transition: opacity 0.2s ease;
+}
+
+.vyra-nav__link:hover,
+.vyra-nav__link.is-active {
+  opacity: 1;
+}
+
+.vyra-nav__link.is-active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 1.5px;
+  background: currentColor;
+}
+
+.vyra-nav__toggle {
+  display: none;
+  background: var(--surface-card);
+  color: var(--fg-forest);
+  border: 1px solid var(--border-sage);
+  border-radius: 999px;
+  padding: 0.45rem 0.95rem;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vyra-mobile-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: rgba(17, 55, 37, 0.96);
+  color: var(--bg-ivory);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1rem;
+  padding: 2rem;
+}
+
+.vyra-mobile-sheet__item {
+  font-family: var(--font-serif);
+  font-size: 2rem;
+  text-align: left;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.vyra-mobile-sheet__close {
+  position: fixed;
+  top: 1.25rem;
+  right: 1.5rem;
+  background: rgba(242, 239, 230, 0.14);
+  color: var(--bg-ivory);
+  border: 1px solid rgba(242, 239, 230, 0.3);
+  border-radius: 999px;
+  padding: 0.5rem 1rem;
+  cursor: pointer;
+}
+
+.vyra-rail {
+  position: fixed;
+  right: 1.35rem;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.vyra-rail__dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 1px solid var(--fg-forest);
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.2s ease, background-color 0.2s ease;
+}
+
+.vyra-rail__dot.is-active {
+  background: var(--fg-forest);
+  transform: scale(1.25);
+}
+
+.vyra-main {
+  position: relative;
+  z-index: 5;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 6.5rem 3.5rem 4rem;
+  overflow-x: clip;
+}
+
+.vyra-page {
+  max-width: 1120px;
+  width: 100%;
+  margin: 0 auto;
+  position: relative;
+}
+
+.vyra-scrim {
+  background: radial-gradient(circle at 25% 30%, rgba(242, 239, 230, 0.92), rgba(242, 239, 230, 0.72) 65%, rgba(242, 239, 230, 0.25) 100%);
+  border-radius: 24px;
+  padding: 2.25rem;
+}
+
+.vyra-scrim--dark {
+  background: radial-gradient(circle at 30% 30%, rgba(17, 55, 37, 0.94), rgba(17, 55, 37, 0.78) 70%, rgba(17, 55, 37, 0.35) 100%);
+  color: var(--bg-ivory);
+}
+
+.vyra-eyebrow {
+  font-size: 0.76rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent-sage);
+  font-weight: 600;
+  margin-bottom: 0.85rem;
+}
+
+.vyra-scrim--dark .vyra-eyebrow {
+  color: rgba(242, 239, 230, 0.78);
+}
+
+.vyra-title {
+  font-family: var(--font-serif);
+  font-size: clamp(2.5rem, 5vw, 4.35rem);
+  line-height: 1.04;
+  font-weight: 500;
+  margin: 0 0 1.1rem;
+  max-width: 16ch;
+}
+
+.vyra-lede {
+  font-size: 1.05rem;
+  line-height: 1.65;
+  max-width: 54ch;
+  margin: 0 0 1.75rem;
+  opacity: 0.9;
+}
+
+.vyra-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+  align-items: center;
+}
+
+.vyra-btn-primary {
+  background: var(--deep-botanical);
+  color: var(--bg-ivory);
+  border: 1px solid var(--deep-botanical);
+  border-radius: 999px;
+  padding: 0.78rem 1.55rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 0.2s ease, background-color 0.2s ease;
+}
+
+.vyra-btn-primary:hover {
+  background: var(--fg-forest);
+  transform: translateY(-1px);
+}
+
+.vyra-btn-secondary {
+  background: rgba(242, 239, 230, 0.75);
+  color: var(--fg-forest);
+  border: 1px solid var(--border-sage);
+  border-radius: 999px;
+  padding: 0.78rem 1.45rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vyra-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 2.25rem;
+  max-width: 640px;
+}
+
+.vyra-stat {
+  background: rgba(242, 239, 230, 0.88);
+  border: 1px solid var(--border-sage);
+  border-radius: 16px;
+  padding: 1rem 1.15rem;
+}
+
+.vyra-stat__value {
+  font-family: var(--font-serif);
+  font-size: 1.65rem;
+  font-weight: 600;
+}
+
+.vyra-stat__label {
+  font-size: 0.8rem;
+  color: var(--accent-sage);
+  margin-top: 0.2rem;
+}
+
+.vyra-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.2rem;
+  margin-top: 1.5rem;
+}
+
+.vyra-card {
+  background: var(--surface-card);
+  border: 1px solid var(--border-sage);
+  border-radius: 18px;
+  padding: 1.4rem;
+}
+
+.vyra-card__title {
+  font-family: var(--font-serif);
+  font-size: 1.45rem;
+  margin: 0 0 0.5rem;
+}
+
+.vyra-card__body {
+  font-size: 0.92rem;
+  line-height: 1.6;
+  margin: 0;
+  opacity: 0.88;
+}
+
+.vyra-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  max-width: 480px;
+}
+
+.vyra-input {
+  flex: 1 1 240px;
+  min-width: 0;
+  padding: 0.78rem 1.1rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-sage);
+  background: rgba(242, 239, 230, 0.95);
+  color: var(--fg-forest);
+  font-size: 0.92rem;
+}
+
+.vyra-footer {
+  position: relative;
+  z-index: 6;
+  background: var(--deep-botanical);
+  color: var(--bg-ivory);
+  padding: 2.25rem 3.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1.5rem;
+}
+
+.vyra-footer__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  font-size: 0.86rem;
+}
+
+@media (max-width: 900px) {
+  .vyra-nav__links,
+  .vyra-rail {
+    display: none;
+  }
+
+  .vyra-nav__toggle {
+    display: inline-flex;
+  }
+
+  .vyra-main {
+    padding: 5.5rem 1.25rem 3rem;
+  }
+
+  .vyra-grid-3,
+  .vyra-stats {
+    grid-template-columns: 1fr;
+  }
+}
