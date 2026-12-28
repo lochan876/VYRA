@@ -15,6 +15,13 @@ export class VyraRuntimeError extends Error {
     super(message);
     this.name = this.constructor.name;
     this.code = code;
+    // Accurate operation outcome: "succeeded" | "failed" | "cancelled" |
+    // "timeout" | "unknown". "unknown" means an operation may have taken
+    // effect remotely but its result could not be confirmed; such
+    // operations are never automatically repeated by this runtime.
+    if (options.outcome !== undefined) {
+      this.outcome = options.outcome;
+    }
     if (options.cause !== undefined) {
       this.cause = options.cause;
     }
@@ -50,6 +57,8 @@ export class InputValidationError extends VyraRuntimeError {
 export class ProviderError extends VyraRuntimeError {
   constructor(message, code = "PROVIDER_ERROR", options = {}) {
     super(code, message, options);
+    if (options.status !== undefined) this.status = options.status;
+    if (options.stage !== undefined) this.stage = options.stage;
   }
 }
 

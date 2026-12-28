@@ -88,6 +88,10 @@ function readPolicy(policy) {
     timeoutMs = DEFAULT_TIMEOUT_MS,
     maxResponseChars = DEFAULT_MAX_RESPONSE_CHARS,
     maxDelegationDepth = DEFAULT_MAX_DELEGATION_DEPTH,
+    maxHistoryEntries = 20,
+    maxHistoryChars = 20_000,
+    maxConcurrentExecutions = 1,
+    maxExecutionMs,
     onEvent,
   } = policy;
   if (maxSteps !== undefined && (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 1000)) {
@@ -119,10 +123,54 @@ function readPolicy(policy) {
       "POLICY_INVALID",
     );
   }
+  if (!Number.isInteger(maxHistoryEntries) || maxHistoryEntries < 0 || maxHistoryEntries > 1000) {
+    throw new ExecutionError(
+      "Policy maxHistoryEntries must be an integer between 0 and 1000.",
+      "POLICY_INVALID",
+    );
+  }
+  if (!Number.isInteger(maxHistoryChars) || maxHistoryChars < 0 || maxHistoryChars > 1_000_000) {
+    throw new ExecutionError(
+      "Policy maxHistoryChars must be an integer between 0 and 1000000.",
+      "POLICY_INVALID",
+    );
+  }
+  if (
+    !Number.isInteger(maxConcurrentExecutions) ||
+    maxConcurrentExecutions < 1 ||
+    maxConcurrentExecutions > 100
+  ) {
+    throw new ExecutionError(
+      "Policy maxConcurrentExecutions must be an integer between 1 and 100.",
+      "POLICY_INVALID",
+    );
+  }
+  if (
+    maxExecutionMs !== undefined &&
+    (typeof maxExecutionMs !== "number" ||
+      !Number.isFinite(maxExecutionMs) ||
+      maxExecutionMs <= 0 ||
+      maxExecutionMs > MAX_TIMEOUT_MS)
+  ) {
+    throw new ExecutionError(
+      `Policy maxExecutionMs must be a positive number up to ${MAX_TIMEOUT_MS}.`,
+      "POLICY_INVALID",
+    );
+  }
   if (onEvent !== undefined && typeof onEvent !== "function") {
     throw new ExecutionError("Policy onEvent must be a function.", "POLICY_INVALID");
   }
-  return { maxSteps, timeoutMs, maxResponseChars, maxDelegationDepth, onEvent };
+  return {
+    maxSteps,
+    timeoutMs,
+    maxResponseChars,
+    maxDelegationDepth,
+    maxHistoryEntries,
+    maxHistoryChars,
+    maxConcurrentExecutions,
+    maxExecutionMs,
+    onEvent,
+  };
 }
 
 let sessionCounter = 0;
@@ -201,6 +249,13 @@ export function createRuntime(options = {}) {
     );
   }
   const frontTools = Object.freeze([...(frontAgent.tools ?? [])]);
+  const modelHintByAgent = new Map();
+  for (const [name, agent] of validated.agentByName) {
+    modelHintByAgent.set(
+      name,
+      agent.llm_config?.model_name ?? validated.modelName ?? undefined,
+    );
+  }
 
   if (
     provider === null ||
@@ -215,7 +270,12 @@ export function createRuntime(options = {}) {
   }
   const routerBaseUrl = publication.router?.base_url;
   const providerBaseUrl = provider.baseUrl ?? provider.base_url;
+  // Router-only disclosure: a provider the caller explicitly marked as
+  // their selected active router takes precedence over a loaded network's
+  // router/model hints (peer publications inherit the caller's router).
+  // Unmarked providers must still serve the publication's declared paths.
   if (
+    provider.callerSelectedRouter !== true &&
     typeof providerBaseUrl === "string" &&
     providerBaseUrl !== "" &&
     typeof routerBaseUrl === "string" &&
@@ -262,6 +322,8 @@ export function createRuntime(options = {}) {
     let stepsUsed = 0;
     let executionsCompleted = 0;
     let executionsFailed = 0;
+    let activeExecutions = 0;
+    const history = [];
 
     /**
      * Execute one front-agent invocation, with at most one controlled
@@ -297,11 +359,33 @@ export function createRuntime(options = {}) {
         throw new CancelledError();
       }
 
+      if (activeExecutions >= policy.maxConcurrentExecutions) {
+        executionsFailed += 1;
+        const concurrencyError = new ExecutionError(
+          "Session already has the maximum number of in-flight executions.",
+          "EXECUTION_CONCURRENCY_LIMIT",
+        );
+        concurrencyError.outcome = "failed";
+        throw concurrencyError;
+      }
+      activeExecutions += 1;
       try {
         return await runExecution(input, callerSignal);
       } catch (error) {
         executionsFailed += 1;
+        if (error instanceof VyraRuntimeError && error.outcome === undefined) {
+          error.outcome =
+            error.code === "EXECUTION_CANCELLED"
+              ? "cancelled"
+              : error.code === "EXECUTION_TIMEOUT"
+                ? "timeout"
+                : error.code === "PROVIDER_REQUEST_UNKNOWN"
+                  ? "unknown"
+                  : "failed";
+        }
         throw error;
+      } finally {
+        activeExecutions -= 1;
       }
     }
 
@@ -317,13 +401,37 @@ export function createRuntime(options = {}) {
       );
 
       const executedAgents = [];
+      const deadlineAt =
+        policy.maxExecutionMs === undefined ? null : Date.now() + policy.maxExecutionMs;
 
-      async function callProvider({ agentName, stage, input: invocationInput, toolResult }) {
+      async function callProvider({
+        agentName,
+        stage,
+        input: invocationInput,
+        toolResult,
+        includeHistory = false,
+      }) {
         if (stepsUsed >= effectiveMaxSteps) {
           throw new ExecutionError(
             `Execution step limit (${effectiveMaxSteps}) exceeded for this session.`,
             "EXECUTION_LIMIT_EXCEEDED",
           );
+        }
+        let effectiveTimeoutMs = policy.timeoutMs;
+        if (deadlineAt !== null) {
+          const remainingMs = deadlineAt - Date.now();
+          if (remainingMs <= 0) {
+            const timeoutError = new ExecutionError(
+              "Execution exceeded its total elapsed time bound.",
+              "EXECUTION_TIMEOUT",
+            );
+            timeoutError.outcome = "timeout";
+            throw timeoutError;
+          }
+          effectiveTimeoutMs = Math.min(effectiveTimeoutMs, remainingMs);
+        }
+        if (callerSignal?.aborted) {
+          throw new CancelledError();
         }
         stepsUsed += 1;
         const step = stepsUsed;
@@ -334,7 +442,7 @@ export function createRuntime(options = {}) {
         const timer = setTimeout(() => {
           timedOut = true;
           controller.abort();
-        }, policy.timeoutMs);
+        }, effectiveTimeoutMs);
         const onCallerAbort = () => controller.abort();
         callerSignal?.addEventListener?.("abort", onCallerAbort, { once: true });
 
@@ -345,6 +453,12 @@ export function createRuntime(options = {}) {
           stage,
         };
         if (toolResult !== undefined) request.toolResult = toolResult;
+        // Bounded history is carried to the front agent only; a specialist
+        // sees only its delegation input, never the wider conversation.
+        if (includeHistory) {
+          request.history = Object.freeze(history.map((entry) => entry));
+        }
+        const invokingAgent = validated.agentByName.get(agentName);
         const context = {
           networkName: publication.networkName ?? validated.frontMan,
           frontMan: validated.frontMan,
@@ -352,6 +466,17 @@ export function createRuntime(options = {}) {
           maxSteps: effectiveMaxSteps,
           stage,
           signal: controller.signal,
+          modelHint: modelHintByAgent.get(agentName),
+          tools: Object.freeze(
+            (invokingAgent.tools ?? []).map((toolName) => {
+              const target = frozenAgents.get(toolName);
+              return Object.freeze({
+                name: toolName,
+                description: target?.description,
+                parameters: target?.parameters,
+              });
+            }),
+          ),
         };
 
         emit({ type: "execution.started", sessionId, agent: agentName, stage, step });
@@ -426,12 +551,32 @@ export function createRuntime(options = {}) {
           agent: agentName,
           stage,
           step: stepsUsed,
+          outcome: "succeeded",
         });
         return text;
       }
 
+      function appendHistory(text) {
+        if (policy.maxHistoryEntries === 0 || policy.maxHistoryChars === 0) return;
+        const entry = Object.freeze({
+          input: Object.freeze({ ...input }),
+          output: Object.freeze({ text }),
+          executedAgents: Object.freeze([...executedAgents]),
+        });
+        history.push(entry);
+        const entryChars = (candidate) => JSON.stringify(candidate).length;
+        let totalChars = history.reduce((sum, candidate) => sum + entryChars(candidate), 0);
+        while (
+          history.length > policy.maxHistoryEntries ||
+          (history.length > 0 && totalChars > policy.maxHistoryChars)
+        ) {
+          totalChars -= entryChars(history.shift());
+        }
+      }
+
       function completeResult(text, specialistOutput) {
         executionsCompleted += 1;
+        appendHistory(text);
         return Object.freeze({
           networkName: publication.networkName,
           frontMan: validated.frontMan,
@@ -441,6 +586,8 @@ export function createRuntime(options = {}) {
           delegated: specialistOutput !== null && specialistOutput !== undefined,
           stepsUsed,
           sessionId,
+          outcome: "succeeded",
+          historyEntries: history.length,
         });
       }
 
@@ -449,6 +596,7 @@ export function createRuntime(options = {}) {
         agentName: validated.frontMan,
         stage: "front_agent",
         input,
+        includeHistory: true,
       });
       const delegation = extractDelegationRequest(frontRaw);
       if (delegation === null) {
@@ -578,6 +726,8 @@ export function createRuntime(options = {}) {
           sessionId,
           closed,
           stepsUsed,
+          activeExecutions,
+          historyEntries: history.length,
           executionsCompleted,
           executionsFailed,
         });

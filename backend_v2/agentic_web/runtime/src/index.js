@@ -60,4 +60,15 @@ export {
   createWebLlmProvider,
   normalizeProviderResult,
 } from "./provider.js";
+export {
+  createOpenAiCompatibleProvider,
+  createProviderForRouter,
+  inheritCallerProvider,
+  normalizeChatMessage,
+  normalizeRouterBaseUrl,
+} from "./openai-compatible.js";
+export {
+  createSessionCredentialStore,
+  createStorageCredentialStore,
+} from "./credentials.js";
 export { createRuntime } from "./executor.js";

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VYRA Browser Runtime Example</title>
+  <!--
+    Standalone Phase 4.1 example page (not the project frontend).
+    Serve the repository's backend_v2/agentic_web directory statically
+    (for example with any static file server) and open this file through
+    that server so the module imports below resolve. With that server
+    root, this page is at /runtime/examples/browser.html and the default
+    publication base below (../../public/) resolves to /public/, where
+    the Phase 3 artifacts (agent-manifest.json and the network JSON) live.
+    The API key field is memory-only: it is never stored, placed in a
+    URL, or written to the page output.
+  -->
+  <script type="importmap">
+    {
+      "imports": {
+        "vyra-runtime": "../src/browser.js"
+      }
+    }
+  </script>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 52rem; }
+    label { display: block; margin-top: 0.75rem; }
+    input, textarea { width: 100%; box-sizing: border-box; }
+    pre { white-space: pre-wrap; background: #f4f4f4; padding: 1rem; }
+  </style>
+</head>
+<body>
+  <h1>VYRA browser runtime example</h1>
+  <label>
+    Publication base URL
+    <input id="publicationBase" value="../../public/" />
+  </label>
+  <label>
+    Inference endpoint base URL (OpenAI-compatible)
+    <input id="endpointBase" placeholder="https://your-endpoint.example/v1" />
+  </label>
+  <label>
+    Model
+    <input id="model" placeholder="Caller-selected model name" />
+  </label>
+  <label>
+    API key (optional; memory-only, sent only to the endpoint above)
+    <input id="apiKey" type="password" autocomplete="off" />
+  </label>
+  <label>
+    Request
+    <textarea id="request" rows="6">Explain the terminology in this report.
+
+REPORT TEXT
+Haemoglobin A1c: 42 mmol/mol</textarea>
+  </label>
+  <p><button id="run" type="button">Run</button></p>
+  <pre id="output" aria-live="polite"></pre>
+
+  <script type="module">
+    import {
+      loadPublication,
+      createRuntime,
+      createOpenAiCompatibleProvider,
+    } from "vyra-runtime";
+
+    const output = document.getElementById("output");
+    document.getElementById("run").addEventListener("click", async () => {
+      output.textContent = "Running...";
+      try {
+        const publication = await loadPublication({
+          baseUrl: document.getElementById("publicationBase").value,
+        });
+        // Streaming is requested explicitly; deltas replace the status
+        // text progressively, and the provider's final assembled result
+        // replaces the streamed text below (no duplication: the output
+        // element is assigned, never appended to twice).
+        let streamedText = "";
+        const provider = createOpenAiCompatibleProvider({
+          baseUrl: document.getElementById("endpointBase").value,
+          model: document.getElementById("model").value || undefined,
+          apiKey: document.getElementById("apiKey").value || undefined,
+          callerSelectedRouter: true,
+          streaming: true,
+          onDelta: (delta) => {
+            streamedText += delta;
+            output.textContent = streamedText;
+          },
+        });
+        const runtime = createRuntime({
+          publication,
+          provider,
+          policy: { maxSteps: 8, maxDelegationDepth: 1, timeoutMs: 60_000 },
+        });
+        const result = await runtime.createSession().execute({
+          request: document.getElementById("request").value,
+        });
+        output.textContent = result.output.text;
+      } catch (error) {
+        // Error messages never contain credentials or request contents.
+        output.textContent = `Error (${error.code ?? "ERROR"}): ${error.message}`;
+      }
+    });
+  </script>
+</body>
+</html>
