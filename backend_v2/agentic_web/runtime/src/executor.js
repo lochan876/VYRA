@@ -1,27 +1,46 @@
-// Runtime execution foundation (Phase 4).
+// Runtime execution with controlled multi-agent orchestration (Phases 4-5).
 //
 // `createRuntime` binds one validated publication to one caller-supplied
 // inference provider and a caller execution policy. Network-declared limits
 // never widen caller policy: the effective step budget is the minimum of the
-// network `max_steps` and the policy ceiling.
+// network `max_steps` and the policy ceiling, and every provider invocation
+// (front agent, specialist, final front agent) consumes that same budget.
 //
-// Phase 4 executes exactly one provider invocation: the declared front
-// agent. Agent references in the network are validated at load time but are
-// not delegated to in this phase; multi-agent orchestration belongs to
-// Phase 5. A result therefore reports `executedAgents: [frontMan]` honestly
-// and never claims specialist output it did not produce.
+// Orchestration (Phase 5) is deliberately narrow:
+// - The provider may answer a front-agent invocation with final text, or
+//   with one canonical delegation request (see delegation.js).
+// - A delegation is authorized only when its target exists in the validated
+//   network AND is declared in the front agent's `tools` list. The declared
+//   `report_analysis_agent` is the canonical VYRA specialist.
+// - The delegation input is validated against the specialist's parameters
+//   and checked for exact preservation of the user's question and supplied
+//   report text (see validateDelegationExactness) before any invocation.
+// - The specialist runs through the same provider boundary; its structured
+//   output is validated (canonical schema for report_analysis_agent) and
+//   passed to a final front-agent invocation as frozen `toolResult` data.
+// - Only the front agent may delegate, once per execution. Specialist
+//   delegation attempts and second front delegations are rejected, so
+//   recursive or cyclic execution cannot occur. All stages share the
+//   session budget, per-invocation timeout, caller cancellation signal, and
+//   response-size policy.
 //
 // Sessions are independent: each session owns its step counter and counters,
 // and no execution state is shared through module-level variables.
 
 import {
   CancelledError,
+  DelegationError,
   ExecutionError,
   InputValidationError,
   ProviderError,
   VyraRuntimeError,
   isAbortError,
 } from "./errors.js";
+import {
+  extractDelegationRequest,
+  normalizeSpecialistOutput,
+  validateDelegationExactness,
+} from "./delegation.js";
 import { normalizeProviderResult } from "./provider.js";
 import { isPlainObject, validateInputValue, validateParametersSchema } from "./schema.js";
 import { validateNetwork } from "./validate.js";
@@ -29,12 +48,17 @@ import { validateNetwork } from "./validate.js";
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_TIMEOUT_MS = 600_000;
 const DEFAULT_MAX_RESPONSE_CHARS = 100_000;
+const DEFAULT_MAX_DELEGATION_DEPTH = 1;
 
 /**
  * @typedef {object} ExecutionPolicy
  * @property {number} [maxSteps] Caller step ceiling (positive integer).
  * @property {number} [timeoutMs] Per-invocation timeout in milliseconds.
  * @property {number} [maxResponseChars] Maximum accepted provider response size.
+ * @property {number} [maxDelegationDepth] Maximum delegation depth per
+ *   execution (default 1; 0 disables delegation). Phase 5 topology is
+ *   front agent -> declared specialist -> front agent, so values above 1
+ *   do not enable deeper chains.
  * @property {(event: object) => void} [onEvent] Optional lifecycle observer.
  *   Events carry identifiers and counters only, never input or output text.
  *   A throwing observer is ignored so telemetry cannot break execution.
@@ -44,9 +68,13 @@ const DEFAULT_MAX_RESPONSE_CHARS = 100_000;
  * @typedef {object} ExecutionResult
  * @property {string} networkName
  * @property {string} frontMan
- * @property {string[]} executedAgents Agents actually invoked (front agent only in Phase 4).
- * @property {{text: string}} output Provider output text for the front agent.
- * @property {number} stepsUsed Steps consumed by this session, including this call.
+ * @property {string[]} executedAgents Agents actually invoked, in order
+ *   (front agent repeated at the end after delegation is listed once).
+ * @property {{text: string}} output Final front-agent response text.
+ * @property {object|null} specialistOutput Validated structured specialist
+ *   output when delegation occurred, otherwise null.
+ * @property {boolean} delegated Whether a specialist was invoked.
+ * @property {number} stepsUsed Steps consumed by this session, including this execution.
  * @property {string} sessionId
  */
 
@@ -59,6 +87,7 @@ function readPolicy(policy) {
     maxSteps,
     timeoutMs = DEFAULT_TIMEOUT_MS,
     maxResponseChars = DEFAULT_MAX_RESPONSE_CHARS,
+    maxDelegationDepth = DEFAULT_MAX_DELEGATION_DEPTH,
     onEvent,
   } = policy;
   if (maxSteps !== undefined && (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 1000)) {
@@ -84,10 +113,16 @@ function readPolicy(policy) {
       "POLICY_INVALID",
     );
   }
+  if (!Number.isInteger(maxDelegationDepth) || maxDelegationDepth < 0 || maxDelegationDepth > 1000) {
+    throw new ExecutionError(
+      "Policy maxDelegationDepth must be an integer between 0 and 1000.",
+      "POLICY_INVALID",
+    );
+  }
   if (onEvent !== undefined && typeof onEvent !== "function") {
     throw new ExecutionError("Policy onEvent must be a function.", "POLICY_INVALID");
   }
-  return { maxSteps, timeoutMs, maxResponseChars, onEvent };
+  return { maxSteps, timeoutMs, maxResponseChars, maxDelegationDepth, onEvent };
 }
 
 let sessionCounter = 0;
@@ -97,6 +132,24 @@ function newSessionId() {
   }
   sessionCounter += 1;
   return `session-${Date.now()}-${sessionCounter}`;
+}
+
+function freezeAgent(agent) {
+  return Object.freeze({
+    name: agent.name,
+    description: isPlainObject(agent.function) ? agent.function.description : agent.description,
+    instructions: agent.instructions,
+    parameters: isPlainObject(agent.function) ? agent.function.parameters : undefined,
+  });
+}
+
+function serializedSize(raw) {
+  if (typeof raw === "string") return raw.length;
+  try {
+    return JSON.stringify(raw)?.length ?? 0;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
 }
 
 /**
@@ -136,6 +189,18 @@ export function createRuntime(options = {}) {
     frontAgent.function.parameters,
     "front agent parameters",
   );
+  const frozenAgents = new Map();
+  const parametersByAgent = new Map();
+  for (const [name, agent] of validated.agentByName) {
+    frozenAgents.set(name, freezeAgent(agent));
+    parametersByAgent.set(
+      name,
+      isPlainObject(agent.function) && agent.function.parameters !== undefined
+        ? validateParametersSchema(agent.function.parameters, `${name} parameters`)
+        : { type: "object", properties: {}, required: [] },
+    );
+  }
+  const frontTools = Object.freeze([...(frontAgent.tools ?? [])]);
 
   if (
     provider === null ||
@@ -169,19 +234,21 @@ export function createRuntime(options = {}) {
     policy.maxSteps ?? validated.maxSteps,
   );
 
-  const frozenFrontAgent = Object.freeze({
-    name: frontAgent.name,
-    description: frontAgent.function.description,
-    instructions: frontAgent.instructions,
-    parameters: frontAgent.function.parameters,
-  });
-
   function emit(event) {
     if (policy.onEvent === undefined) return;
     try {
       policy.onEvent(Object.freeze(event));
     } catch {
       // Telemetry observers must never break or alter execution.
+    }
+  }
+
+  function assertNonEmptyRequiredStrings(input, parameters, makeError) {
+    for (const name of parameters.required) {
+      const value = input[name];
+      if (typeof value === "string" && value.trim() === "") {
+        throw makeError(name);
+      }
     }
   }
 
@@ -197,20 +264,20 @@ export function createRuntime(options = {}) {
     let executionsFailed = 0;
 
     /**
-     * Execute one front-agent invocation.
+     * Execute one front-agent invocation, with at most one controlled
+     * delegation to a declared specialist and a final front-agent response.
      * @param {object} input Structured input validated against the front
      *   agent's declared parameters.
      * @param {object} [options]
-     * @param {AbortSignal} [options.signal] Caller cancellation signal.
+     * @param {AbortSignal} [options.signal] Caller cancellation signal,
+     *   propagated to every provider invocation in this execution.
      * @returns {Promise<ExecutionResult>}
      */
     async function execute(input, executeOptions = {}) {
       const callerSignal = executeOptions?.signal;
       if (closed) {
-        throw new ExecutionError(
-          "Session is closed.",
-          "EXECUTION_SESSION_CLOSED",
-        );
+        executionsFailed += 1;
+        throw new ExecutionError("Session is closed.", "EXECUTION_SESSION_CLOSED");
       }
       if (callerSignal !== undefined && !(callerSignal instanceof AbortSignal)) {
         // AbortSignal identity is realm-specific in browsers; accept any
@@ -221,147 +288,286 @@ export function createRuntime(options = {}) {
           typeof callerSignal.aborted !== "boolean" ||
           typeof callerSignal.addEventListener !== "function"
         ) {
-          throw new InputValidationError(
-            "Execution signal must be an AbortSignal.",
-            {},
-          );
+          executionsFailed += 1;
+          throw new InputValidationError("Execution signal must be an AbortSignal.", {});
         }
       }
       if (callerSignal?.aborted) {
+        executionsFailed += 1;
         throw new CancelledError();
       }
 
       try {
-        validateInputValue(input, frontParameters);
+        return await runExecution(input, callerSignal);
       } catch (error) {
         executionsFailed += 1;
         throw error;
       }
-      // A required string field that is present but empty cannot carry a
-      // request; reject it as invalid caller input for every such field.
-      for (const name of frontParameters.required) {
-        const value = input[name];
-        if (typeof value === "string" && value.trim() === "") {
-          executionsFailed += 1;
-          throw new InputValidationError(
-            `Required input field "${name}" must not be empty.`,
-            { field: name },
+    }
+
+    async function runExecution(input, callerSignal) {
+      validateInputValue(input, frontParameters);
+      assertNonEmptyRequiredStrings(
+        input,
+        frontParameters,
+        (name) =>
+          new InputValidationError(`Required input field "${name}" must not be empty.`, {
+            field: name,
+          }),
+      );
+
+      const executedAgents = [];
+
+      async function callProvider({ agentName, stage, input: invocationInput, toolResult }) {
+        if (stepsUsed >= effectiveMaxSteps) {
+          throw new ExecutionError(
+            `Execution step limit (${effectiveMaxSteps}) exceeded for this session.`,
+            "EXECUTION_LIMIT_EXCEEDED",
           );
         }
-      }
+        stepsUsed += 1;
+        const step = stepsUsed;
+        if (!executedAgents.includes(agentName)) executedAgents.push(agentName);
 
-      if (stepsUsed >= effectiveMaxSteps) {
-        executionsFailed += 1;
-        throw new ExecutionError(
-          `Execution step limit (${effectiveMaxSteps}) exceeded for this session.`,
-          "EXECUTION_LIMIT_EXCEEDED",
-        );
-      }
-      stepsUsed += 1;
-      const step = stepsUsed;
+        const controller = new AbortController();
+        let timedOut = false;
+        const timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, policy.timeoutMs);
+        const onCallerAbort = () => controller.abort();
+        callerSignal?.addEventListener?.("abort", onCallerAbort, { once: true });
 
-      const controller = new AbortController();
-      let timedOut = false;
-      const timer = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, policy.timeoutMs);
-      const onCallerAbort = () => controller.abort();
-      callerSignal?.addEventListener?.("abort", onCallerAbort, { once: true });
+        const request = {
+          agent: frozenAgents.get(agentName),
+          input: Object.freeze({ ...invocationInput }),
+          step,
+          stage,
+        };
+        if (toolResult !== undefined) request.toolResult = toolResult;
+        const context = {
+          networkName: publication.networkName ?? validated.frontMan,
+          frontMan: validated.frontMan,
+          router: publication.router,
+          maxSteps: effectiveMaxSteps,
+          stage,
+          signal: controller.signal,
+        };
 
-      emit({ type: "execution.started", sessionId, agent: validated.frontMan, step });
+        emit({ type: "execution.started", sessionId, agent: agentName, stage, step });
+        let rawResult;
+        try {
+          rawResult = await provider.complete(Object.freeze(request), Object.freeze(context));
+        } catch (cause) {
+          if (callerSignal?.aborted || (controller.signal.aborted && !timedOut)) {
+            emit({ type: "execution.cancelled", sessionId, agent: agentName, stage, step });
+            throw new CancelledError(undefined, { cause });
+          }
+          if (timedOut) {
+            emit({ type: "execution.timeout", sessionId, agent: agentName, stage, step });
+            throw new ExecutionError(
+              "Provider invocation exceeded the execution timeout.",
+              "EXECUTION_TIMEOUT",
+              { cause },
+            );
+          }
+          if (cause instanceof VyraRuntimeError) {
+            emit({ type: "execution.failed", sessionId, agent: agentName, stage, step });
+            throw cause;
+          }
+          if (isAbortError(cause)) {
+            emit({ type: "execution.cancelled", sessionId, agent: agentName, stage, step });
+            throw new CancelledError(undefined, { cause });
+          }
+          emit({ type: "execution.failed", sessionId, agent: agentName, stage, step });
+          const stageLabel =
+            stage === "specialist"
+              ? "during specialist execution"
+              : stage === "front_agent_final"
+                ? "during final front-agent execution"
+                : "during front-agent execution";
+          const error = new ProviderError(
+            `Inference provider failed ${stageLabel}.`,
+            "PROVIDER_ERROR",
+            { cause },
+          );
+          error.stage = stage;
+          throw error;
+        } finally {
+          clearTimeout(timer);
+          callerSignal?.removeEventListener?.("abort", onCallerAbort);
+        }
 
-      let rawResult;
-      try {
-        rawResult = await provider.complete(
-          Object.freeze({
-            agent: frozenFrontAgent,
-            input: Object.freeze({ ...input }),
-            step,
-          }),
-          Object.freeze({
-            networkName: publication.networkName ?? validated.frontMan,
-            frontMan: validated.frontMan,
-            router: publication.router,
-            maxSteps: effectiveMaxSteps,
-            signal: controller.signal,
-          }),
-        );
-      } catch (cause) {
-        clearTimeout(timer);
-        callerSignal?.removeEventListener?.("abort", onCallerAbort);
-        executionsFailed += 1;
-        if (callerSignal?.aborted || controller.signal.aborted && !timedOut) {
-          emit({ type: "execution.cancelled", sessionId, agent: validated.frontMan, step });
-          throw new CancelledError(undefined, { cause });
+        if (callerSignal?.aborted) {
+          emit({ type: "execution.cancelled", sessionId, agent: agentName, stage, step });
+          throw new CancelledError();
         }
         if (timedOut) {
-          emit({ type: "execution.timeout", sessionId, agent: validated.frontMan, step });
+          emit({ type: "execution.timeout", sessionId, agent: agentName, stage, step });
           throw new ExecutionError(
             "Provider invocation exceeded the execution timeout.",
             "EXECUTION_TIMEOUT",
-            { cause },
           );
         }
-        if (cause instanceof VyraRuntimeError) {
-          emit({ type: "execution.failed", sessionId, agent: validated.frontMan, step });
-          throw cause;
+        return rawResult;
+      }
+
+      function finalText(rawResult, agentName, stage) {
+        const text = normalizeProviderResult(rawResult);
+        if (text.length > policy.maxResponseChars) {
+          throw new ProviderError(
+            "Provider response exceeded the maximum accepted size.",
+            "PROVIDER_MALFORMED_RESPONSE",
+          );
         }
-        if (isAbortError(cause)) {
-          emit({ type: "execution.cancelled", sessionId, agent: validated.frontMan, step });
-          throw new CancelledError(undefined, { cause });
-        }
-        emit({ type: "execution.failed", sessionId, agent: validated.frontMan, step });
-        throw new ProviderError(
-          "Inference provider failed.",
-          "PROVIDER_ERROR",
-          { cause },
-        );
-      }
-      clearTimeout(timer);
-      callerSignal?.removeEventListener?.("abort", onCallerAbort);
-
-      if (callerSignal?.aborted) {
-        executionsFailed += 1;
-        emit({ type: "execution.cancelled", sessionId, agent: validated.frontMan, step });
-        throw new CancelledError();
-      }
-      if (timedOut) {
-        executionsFailed += 1;
-        emit({ type: "execution.timeout", sessionId, agent: validated.frontMan, step });
-        throw new ExecutionError(
-          "Provider invocation exceeded the execution timeout.",
-          "EXECUTION_TIMEOUT",
-        );
+        emit({
+          type: "execution.completed",
+          sessionId,
+          agent: agentName,
+          stage,
+          step: stepsUsed,
+        });
+        return text;
       }
 
-      let text;
-      try {
-        text = normalizeProviderResult(rawResult);
-      } catch (error) {
-        executionsFailed += 1;
-        emit({ type: "execution.failed", sessionId, agent: validated.frontMan, step });
-        throw error;
-      }
-      if (text.length > policy.maxResponseChars) {
-        executionsFailed += 1;
-        emit({ type: "execution.failed", sessionId, agent: validated.frontMan, step });
-        throw new ProviderError(
-          "Provider response exceeded the maximum accepted size.",
-          "PROVIDER_MALFORMED_RESPONSE",
-        );
+      function completeResult(text, specialistOutput) {
+        executionsCompleted += 1;
+        return Object.freeze({
+          networkName: publication.networkName,
+          frontMan: validated.frontMan,
+          executedAgents: Object.freeze([...executedAgents]),
+          output: Object.freeze({ text }),
+          specialistOutput: specialistOutput ?? null,
+          delegated: specialistOutput !== null && specialistOutput !== undefined,
+          stepsUsed,
+          sessionId,
+        });
       }
 
-      executionsCompleted += 1;
-      emit({ type: "execution.completed", sessionId, agent: validated.frontMan, step });
-      return Object.freeze({
-        networkName: publication.networkName,
-        frontMan: validated.frontMan,
-        executedAgents: Object.freeze([validated.frontMan]),
-        output: Object.freeze({ text }),
-        stepsUsed,
-        sessionId,
+      // Stage 1: front agent (final text, or one delegation request).
+      const frontRaw = await callProvider({
+        agentName: validated.frontMan,
+        stage: "front_agent",
+        input,
       });
+      const delegation = extractDelegationRequest(frontRaw);
+      if (delegation === null) {
+        return completeResult(finalText(frontRaw, validated.frontMan, "front_agent"), null);
+      }
+
+      // Validate the delegation before any specialist invocation.
+      if (policy.maxDelegationDepth < 1) {
+        throw new DelegationError(
+          "Delegation is disabled by the caller execution policy.",
+          "DELEGATION_DEPTH_EXCEEDED",
+          { from: validated.frontMan },
+        );
+      }
+      const targetName = delegation.agent;
+      if (typeof targetName !== "string" || targetName.trim() === "") {
+        throw new DelegationError(
+          "Delegation request must name a target agent.",
+          "DELEGATION_INVALID_INPUT",
+          { from: validated.frontMan },
+        );
+      }
+      if (!validated.agentByName.has(targetName)) {
+        throw new DelegationError(
+          `Delegation target "${targetName}" does not exist in this network; no specialist was invoked.`,
+          "DELEGATION_UNKNOWN_AGENT",
+          { from: validated.frontMan, agent: targetName },
+        );
+      }
+      if (!frontTools.includes(targetName)) {
+        throw new DelegationError(
+          `Front agent is not authorized to delegate to "${targetName}".`,
+          "DELEGATION_UNAUTHORIZED",
+          { from: validated.frontMan, agent: targetName },
+        );
+      }
+      if (!isPlainObject(delegation.input)) {
+        throw new DelegationError(
+          "Delegation input must be an object matching the specialist parameters.",
+          "DELEGATION_INVALID_INPUT",
+          { from: validated.frontMan, agent: targetName },
+        );
+      }
+      const specialistParameters = parametersByAgent.get(targetName);
+      try {
+        validateInputValue(delegation.input, specialistParameters);
+        assertNonEmptyRequiredStrings(
+          delegation.input,
+          specialistParameters,
+          (name) => new Error(name),
+        );
+      } catch (cause) {
+        throw new DelegationError(
+          "Delegation input does not match the specialist input schema.",
+          "DELEGATION_INVALID_INPUT",
+          { cause, from: validated.frontMan, agent: targetName },
+        );
+      }
+      if (typeof input.request === "string" && typeof delegation.input.request === "string") {
+        validateDelegationExactness(input.request, delegation.input.request, {
+          agent: targetName,
+        });
+      }
+
+      emit({
+        type: "delegation.started",
+        sessionId,
+        from: validated.frontMan,
+        agent: targetName,
+        step: stepsUsed,
+      });
+
+      // Stage 2: specialist through the same provider boundary and budget.
+      const specialistRaw = await callProvider({
+        agentName: targetName,
+        stage: "specialist",
+        input: delegation.input,
+      });
+      if (extractDelegationRequest(specialistRaw) !== null) {
+        throw new DelegationError(
+          "Only the front agent may delegate; specialist delegation is recursive and was rejected.",
+          "DELEGATION_RECURSIVE",
+          { from: targetName, agent: targetName },
+        );
+      }
+      if (serializedSize(specialistRaw) > policy.maxResponseChars) {
+        throw new DelegationError(
+          "Specialist output exceeded the maximum accepted size.",
+          "SPECIALIST_OUTPUT_INVALID",
+          { from: validated.frontMan, agent: targetName },
+        );
+      }
+      const specialistOutput = normalizeSpecialistOutput(specialistRaw, targetName);
+      emit({
+        type: "delegation.completed",
+        sessionId,
+        from: validated.frontMan,
+        agent: targetName,
+        step: stepsUsed,
+      });
+
+      // Stage 3: final front-agent response from validated toolResult data.
+      const finalRaw = await callProvider({
+        agentName: validated.frontMan,
+        stage: "front_agent_final",
+        input,
+        toolResult: specialistOutput,
+      });
+      if (extractDelegationRequest(finalRaw) !== null) {
+        throw new DelegationError(
+          "A second delegation in the same execution exceeds the delegation depth limit.",
+          "DELEGATION_DEPTH_EXCEEDED",
+          { from: validated.frontMan, agent: targetName },
+        );
+      }
+      return completeResult(
+        finalText(finalRaw, validated.frontMan, "front_agent_final"),
+        specialistOutput,
+      );
     }
 
     return Object.freeze({

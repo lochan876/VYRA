@@ -4,23 +4,31 @@
 // model output. The runtime depends on this small interface, never on a
 // concrete model or endpoint:
 //
-//   provider.complete(request, context) -> Promise<string | { text: string }>
+//   provider.complete(request, context) -> Promise<ProviderResult>
 //
 // where `request` is:
 //   {
 //     agent:  { name, description, instructions, parameters },  // frozen copy
 //     input:  { ... } validated against the agent's parameters,
 //     step:   1-based step number within this execution,
+//     stage:  "front_agent" | "specialist" | "front_agent_final",
+//     toolResult: validated specialist output (only on "front_agent_final"),
 //   }
 // and `context` is:
 //   {
-//     networkName, frontMan, router, signal, maxSteps,
+//     networkName, frontMan, router, signal, maxSteps, stage,
 //   }
+//
+// A front-agent result is final text (`string` or `{ text }`) or a canonical
+// delegation request (`{ delegation: { agent, input } }`, plus the aliases
+// documented in delegation.js). A specialist result is a structured JSON
+// object (or a JSON string / `{ text }` encoding one); the runtime validates
+// it before the front agent sees it as `toolResult`.
 //
 // Providers must honour `context.signal`: when it aborts, the returned
 // promise should reject promptly. Returning anything other than a non-empty
-// string (or an object with a non-empty string `text`) is treated by the
-// runtime as a malformed provider response.
+// string (or an object with a non-empty string `text`) for a front-agent
+// final response is treated by the runtime as a malformed provider response.
 //
 // Phase 4 ships two providers:
 // - `createWebLlmProvider` declares the `browser://webllm` adapter contract

@@ -60,6 +60,16 @@ export class ExecutionError extends VyraRuntimeError {
   }
 }
 
+/** Delegation was unauthorized, malformed, recursive, or its output invalid. */
+export class DelegationError extends VyraRuntimeError {
+  constructor(message, code = "DELEGATION_INVALID_INPUT", options = {}) {
+    super(code, message, options);
+    if (options.agent !== undefined) this.agent = options.agent;
+    if (options.from !== undefined) this.from = options.from;
+    if (options.field !== undefined) this.field = options.field;
+  }
+}
+
 /** The caller aborted execution through an AbortSignal. */
 export class CancelledError extends ExecutionError {
   constructor(message = "Execution was cancelled by the caller.", options = {}) {

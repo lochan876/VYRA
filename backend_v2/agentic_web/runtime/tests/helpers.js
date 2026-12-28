@@ -144,6 +144,53 @@ export function validPublicationObject(network = validNetwork()) {
   };
 }
 
+import { SPECIALIST_SAFETY_NOTE } from "../src/delegation.js";
+
+/** @returns {object} Network mirroring the canonical VYRA agent names. */
+export function vyraNetwork() {
+  const network = validNetwork();
+  network.tools[0].name = "vyra_front_agent";
+  network.tools[0].tools = ["report_analysis_agent"];
+  network.tools[1].name = "report_analysis_agent";
+  network.max_steps = 8;
+  return network;
+}
+
+/** Hand-assembled VYRA-named publication object for executor tests. */
+export function vyraPublicationObject(network = vyraNetwork()) {
+  return {
+    ...validPublicationObject(network),
+    networkName: "vyra_medical_intelligence",
+    frontMan: "vyra_front_agent",
+    networkEntry: { name: "vyra_medical_intelligence", front_man: "vyra_front_agent" },
+  };
+}
+
+/** @returns {object} A canonical valid specialist structured output. */
+export function validSpecialistOutput(overrides = {}) {
+  return {
+    summary: "The supplied report text lists a haemoglobin A1c result.",
+    findings: [
+      {
+        label: "Haemoglobin A1c",
+        value: "42",
+        unit: "mmol/mol",
+        explanation: "A glycated haemoglobin measurement reported in the supplied text.",
+        source_excerpt: "Haemoglobin A1c: 42 mmol/mol",
+      },
+    ],
+    terminology_explanations: [
+      {
+        term: "Haemoglobin A1c",
+        explanation: "A measure of average blood glucose over recent months.",
+      },
+    ],
+    uncertainties: ["No reference range was supplied in the report text."],
+    safety_note: SPECIALIST_SAFETY_NOTE,
+    ...overrides,
+  };
+}
+
 /** Fake fetch backed by the real Phase 3 publication files on disk. */
 export function realPublicationFetch() {
   const files = {
