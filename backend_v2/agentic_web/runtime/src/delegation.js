@@ -251,6 +251,30 @@ export function extractDelegationRequest(raw) {
   return null;
 }
 
+/**
+ * Extract a capability proposal from a raw provider result, if present.
+ * Canonical shape: `{ capabilityCall: { id, input } }` (aliases:
+ * `capability`, `siteAction` with `id`/`action`/`name` and
+ * `input`/`arguments`/`args`). This is distinct from agent delegation:
+ * capabilities are site actions or MCP tools resolved by the caller-side
+ * capability service, never network agents. Returns null for ordinary
+ * final text / delegation / specialist results.
+ *
+ * @param {unknown} raw
+ * @returns {{id: unknown, input: unknown}|null}
+ */
+export function extractCapabilityCall(raw) {
+  if (!isPlainObject(raw)) return null;
+  const nested = raw.capabilityCall ?? raw.capability ?? raw.siteAction;
+  if (isPlainObject(nested)) {
+    return {
+      id: nested.id ?? nested.capabilityId ?? nested.action ?? nested.name,
+      input: nested.input ?? nested.arguments ?? nested.args,
+    };
+  }
+  return null;
+}
+
 const REPORT_HEADING = /^REPORT TEXT(?:\s*:)?$/;
 
 /**

@@ -208,14 +208,15 @@ test("never installs a default or mock provider", async () => {
     (e) => e.code === "PROVIDER_REQUIRED",
   );
 
-  // The declared browser://webllm provider fails loudly in Phase 4; it does
-  // not fabricate a response and does not fall back to a mock route.
+  // The declared browser://webllm provider (Phase 9) fails loudly when the
+  // browser-local path cannot run — here, Node has no WebGPU. It never
+  // fabricates a response and never falls back to a mock route.
   const webllm = createWebLlmProvider();
   assert.equal(webllm.baseUrl, "browser://webllm");
   const session = runtimeWith(webllm).createSession();
   await assert.rejects(
     session.execute({ request: "x" }),
-    (e) => e.code === "WEBLLM_NOT_IMPLEMENTED",
+    (e) => e.code === "WEBLLM_WEBGPU_UNAVAILABLE",
   );
 });
 

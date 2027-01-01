@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useState } from 'react'
 
 export type VyraRoute =
   | '/'
@@ -10,15 +10,17 @@ export type VyraRoute =
   | '/product'
   | '/access'
 
+  | '/workspace'
 export const VYRA_PAGES: { route: VyraRoute; label: string; title: string }[] = [
-  { route: '/', label: 'Origin', title: 'VYRA — Nature Intelligence' },
-  { route: '/premise', label: 'Premise', title: 'Premise — VYRA' },
-  { route: '/problem', label: 'Problem', title: 'Problem — VYRA' },
-  { route: '/solution', label: 'Solution', title: 'Solution — VYRA' },
-  { route: '/method', label: 'Method', title: 'Method — VYRA' },
-  { route: '/features', label: 'Features', title: 'Features — VYRA' },
-  { route: '/product', label: 'Product', title: 'Product — VYRA' },
-  { route: '/access', label: 'Access', title: 'Access — VYRA' },
+  { route: '/', label: 'Origin', title: 'VYRA â€” Nature Intelligence' },
+  { route: '/premise', label: 'Premise', title: 'Premise â€” VYRA' },
+  { route: '/problem', label: 'Problem', title: 'Problem â€” VYRA' },
+  { route: '/solution', label: 'Solution', title: 'Solution â€” VYRA' },
+  { route: '/method', label: 'Method', title: 'Method â€” VYRA' },
+  { route: '/features', label: 'Features', title: 'Features â€” VYRA' },
+  { route: '/product', label: 'Product', title: 'Product â€” VYRA' },
+  { route: '/access', label: 'Access', title: 'Access â€” VYRA' },
+  { route: '/workspace', label: 'Workspace', title: 'Workspace — VYRA' },
 ]
 
 function normalizeRoute(pathname: string): VyraRoute {
@@ -60,3 +62,4 @@ export function useRouter() {
 
   return { route, index, pages: VYRA_PAGES, navigate }
 }
+

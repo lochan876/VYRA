@@ -79,6 +79,56 @@ export class DelegationError extends VyraRuntimeError {
   }
 }
 
+/** A capability (site action or MCP tool) was invalid, unauthorized, or failed. */
+export class CapabilityError extends VyraRuntimeError {
+  constructor(message, code = "CAPABILITY_FAILED", options = {}) {
+    super(code, message, options);
+    if (options.capabilityId !== undefined) this.capabilityId = options.capabilityId;
+    if (options.effect !== undefined) this.effect = options.effect;
+    if (options.serverId !== undefined) this.serverId = options.serverId;
+    // Lifecycle stage identifier (e.g. MCP registration phase); content-free.
+    if (options.stage !== undefined) this.stage = options.stage;
+  }
+}
+
+/** An MCP client operation failed (configuration, protocol, or transport). */
+export class McpError extends CapabilityError {
+  constructor(message, code = "MCP_ERROR", options = {}) {
+    super(message, code, options);
+    this.name = "McpError";
+    if (options.status !== undefined) this.status = options.status;
+    if (options.serverId !== undefined) this.serverId = options.serverId;
+  }
+}
+
+/**
+ * A peer-network operation failed (reference resolution, consent, retrieval,
+ * origin policy, or peer protocol). Messages name origins/networks only;
+ * they never echo peer artifact contents, caller input, or credentials.
+ * `options.origin` is the peer origin involved, when established.
+ */
+export class PeerError extends VyraRuntimeError {
+  constructor(message, code = "PEER_ERROR", options = {}) {
+    super(code, message, options);
+    if (options.origin !== undefined) this.origin = options.origin;
+    if (options.stage !== undefined) this.stage = options.stage;
+  }
+}
+
+/**
+ * A Phase 8 consent decision denied a protected operation (no approver,
+ * denial, approver failure, timeout, or cancellation). Messages name the
+ * consent type only; they never echo private content. `options.reason`
+ * carries the precise decision code (e.g. "CONSENT_TIMEOUT").
+ */
+export class ConsentError extends VyraRuntimeError {
+  constructor(message, code = "CONSENT_DENIED", options = {}) {
+    super(code, message, options);
+    if (options.consentType !== undefined) this.consentType = options.consentType;
+    if (options.reason !== undefined) this.reason = options.reason;
+  }
+}
+
 /** The caller aborted execution through an AbortSignal. */
 export class CancelledError extends ExecutionError {
   constructor(message = "Execution was cancelled by the caller.", options = {}) {

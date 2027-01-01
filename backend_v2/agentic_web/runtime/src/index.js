@@ -6,16 +6,21 @@
 //   import {
 //     loadPublication,
 //     createRuntime,
+//     createConsentManager,
 //     createWebLlmProvider,
 //   } from "./src/index.js";
 //
 //   const publication = await loadPublication({
 //     baseUrl: "https://example.org/agentic-web/",
 //   });
+//   // Phase 8 consent is REQUIRED before the Phase 9 provider may load
+//   // the browser-local model (WEBLLM_CONSENT_REQUIRED otherwise). First
+//   // load also needs generous policy timeouts (see PHASE_9 notes).
+//   const consentManager = createConsentManager({ approver });
 //   const runtime = createRuntime({
 //     publication,
-//     provider: createWebLlmProvider(),
-//     policy: { maxSteps: 8, timeoutMs: 30_000, maxDelegationDepth: 1 },
+//     provider: createWebLlmProvider({ consentManager }),
+//     policy: { maxSteps: 8, timeoutMs: 600_000, maxDelegationDepth: 1 },
 //   });
 //   const session = runtime.createSession();
 //   const result = await session.execute({ request: "Explain this term." });
@@ -25,16 +30,31 @@
 // returns a canonical delegation request — invokes the declared specialist
 // once through the same provider boundary, validates its structured output,
 // and asks the front agent for its final response from that validated
-// result. It does not run site actions or MCP (Phase 6), contact peers
-// (Phase 7), or perform browser-local inference (Phase 9). The declared
-// `browser://webllm` provider therefore fails loudly until Phase 9.
+// result. Phase 6 adds caller-managed capabilities: website-owned site
+// actions and MCP tools (Streamable HTTP) that the model may only PROPOSE
+// by id and arguments. Resolution, schema validation, authorization,
+// capability approval, and trusted dispatch live in the caller-side
+// capability service and share the existing step/timeout/deadline/
+// cancellation budgets. Phase 7 adds opt-in peer-network interoperability:
+// a peer publication is loaded and executed locally only after explicit
+// per-origin user approval, under the caller's provider and policy.
+// Phase 8 adds a general consent engine (`createConsentManager`) for
+// protected operations such as first-load model download and private
+// document processing. Phase 9 implements the declared `browser://webllm`
+// provider (`createWebLlmProvider`) with real browser-local inference;
+// when WebGPU, consent, or the model package is unavailable it fails
+// loudly with a classified `WEBLLM_*` error — never a mock fallback.
 
 export {
   CancelledError,
+  CapabilityError,
+  ConsentError,
   DelegationError,
   ExecutionError,
   InputValidationError,
+  McpError,
   NetworkValidationError,
+  PeerError,
   ProviderError,
   PublicationError,
   VyraRuntimeError,
@@ -49,6 +69,7 @@ export {
   REPORT_ANALYSIS_AGENT,
   SPECIALIST_OUTPUT_SCHEMA,
   SPECIALIST_SAFETY_NOTE,
+  extractCapabilityCall,
   extractDelegationRequest,
   normalizeSpecialistOutput,
   parseReportSection,
@@ -56,6 +77,7 @@ export {
   validateSpecialistOutput,
 } from "./delegation.js";
 export {
+  DEFAULT_WEBLLM_MODEL_ID,
   createDeterministicTestProvider,
   createWebLlmProvider,
   normalizeProviderResult,
@@ -72,3 +94,21 @@ export {
   createStorageCredentialStore,
 } from "./credentials.js";
 export { createRuntime } from "./executor.js";
+// Phase 6: site actions, MCP integration, and capability approvals.
+export { createApprovalManager } from "./approval.js";
+export {
+  CAPABILITY_EFFECTS,
+  classifyMcpToolEffect,
+  createCapabilityRegistry,
+} from "./capabilities.js";
+export {
+  MODERN_PROTOCOL_VERSION,
+  SUPPORTED_MCP_PROTOCOL_VERSIONS,
+  createMcpClient,
+  validateMcpServerConfig,
+} from "./mcp.js";
+export { createCapabilityService } from "./capability-service.js";
+// Phase 7: peer-network interoperability (approval-gated, caller provider).
+export { createPeerService, resolvePeerReference } from "./peer.js";
+// Phase 8: general consent engine for protected operations.
+export { CONSENT_DECISION_CODES, createConsentManager } from "./consent.js";

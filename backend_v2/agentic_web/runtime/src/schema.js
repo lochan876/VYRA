@@ -4,13 +4,23 @@
 // MVP Profile 0.2 publication model: an object schema with named properties,
 // where each property declares a scalar/array/object `type` and may carry a
 // `description`, nested `properties`/`required` (objects), `items` (arrays),
-// or a non-empty `enum`. Anything outside this subset (for example `$ref`,
-// `anyOf`, patterns, or formats) is rejected rather than silently ignored,
-// so a remote network cannot smuggle semantics the runtime does not enforce.
+// or a non-empty `enum` whose entries must match the declared type, plus the
+// MCP 2026-07-28 `x-mcp-header` annotation (HTTP-token name, string/integer/
+// boolean type only, statically reachable via `properties`, case-insensitively
+// unique). Object values are closed: undeclared properties are rejected at every level.
+// Anything outside this subset (for example `$ref`, `anyOf`, `pattern`,
+// `format`, `minimum`/`maximum`, `minLength`/`maxLength`, `minItems`) is
+// rejected rather than silently ignored, so a remote network or MCP server
+// cannot smuggle semantics the runtime does not enforce. Schema nesting is
+// depth-bounded (MAX_SCHEMA_DEPTH).
 
 import { InputValidationError, NetworkValidationError } from "./errors.js";
 
 const SUPPORTED_TYPES = new Set(["string", "number", "integer", "boolean", "array", "object"]);
+// Bound schema nesting so a hostile/deep schema (e.g. from an MCP server)
+// cannot exhaust the stack during validation. Value validation recursion is
+// bounded by schema depth because it only recurses through typed schema nodes.
+const MAX_SCHEMA_DEPTH = 32;
 const SUPPORTED_PROPERTY_KEYS = new Set([
   "type",
   "description",
@@ -18,7 +28,79 @@ const SUPPORTED_PROPERTY_KEYS = new Set([
   "properties",
   "required",
   "enum",
+  // MCP 2026-07-28: mirror this parameter into an HTTP header (see mcp.js).
+  "x-mcp-header",
 ]);
+// HTTP field-name token (RFC 9110 §5.1 tchar), required for x-mcp-header.
+const HEADER_TOKEN_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+/**
+ * Non-throwing scan used by the MCP client (2026-07-28): true when an
+ * inputSchema contains an invalid `x-mcp-header` annotation (bad token,
+ * non-primitive/number type, unreachable via properties-only path, or a
+ * case-insensitive duplicate). The specification requires clients to
+ * exclude such tools from tools/list results rather than fail discovery.
+ *
+ * @param {unknown} schema
+ * @returns {boolean}
+ */
+export function hasInvalidXMcpHeader(schema) {
+  const seen = new Set();
+  let invalid = false;
+  function walk(node, reachable) {
+    if (invalid || !isPlainObject(node)) return;
+    if (node["x-mcp-header"] !== undefined) {
+      const headerName = node["x-mcp-header"];
+      if (
+        !reachable ||
+        typeof headerName !== "string" ||
+        !HEADER_TOKEN_PATTERN.test(headerName) ||
+        (node.type !== "string" && node.type !== "integer" && node.type !== "boolean")
+      ) {
+        invalid = true;
+        return;
+      }
+      const lowered = headerName.toLowerCase();
+      if (seen.has(lowered)) {
+        invalid = true;
+        return;
+      }
+      seen.add(lowered);
+    }
+    if (isPlainObject(node.items)) walk(node.items, false);
+    if (isPlainObject(node.properties)) {
+      for (const child of Object.values(node.properties)) walk(child, reachable);
+    }
+  }
+  walk(schema, true);
+  return invalid;
+}
+
+/**
+ * Collect valid `x-mcp-header` annotations reachable via properties chains:
+ * `[{path: [keys...], header, type}]`. Used by the MCP client to mirror
+ * parameter values into HTTP headers (2026-07-28). Assumes the schema passed
+ * structural validation (hasInvalidXMcpHeader === false).
+ *
+ * @param {unknown} schema
+ * @returns {Array<{path: string[], header: string, type: string}>}
+ */
+export function collectXMcpHeaderAnnotations(schema) {
+  const annotations = [];
+  function walk(node, path) {
+    if (!isPlainObject(node)) return;
+    if (typeof node["x-mcp-header"] === "string") {
+      annotations.push({ path: [...path], header: node["x-mcp-header"], type: node.type });
+    }
+    if (isPlainObject(node.properties)) {
+      for (const [name, child] of Object.entries(node.properties)) {
+        walk(child, [...path, name]);
+      }
+    }
+  }
+  walk(schema, []);
+  return annotations;
+}
 
 /**
  * @param {unknown} value
@@ -33,7 +115,12 @@ export function isPlainObject(value) {
  * @param {unknown} schema
  * @param {string} label Field label used in error messages (no values).
  */
-function validatePropertySchema(schema, label) {
+function validatePropertySchema(schema, label, depth = 0, ctx = null, reachable = true) {
+  if (depth > MAX_SCHEMA_DEPTH) {
+    throw new NetworkValidationError(`Schema at ${label} exceeds the maximum nesting depth.`, {
+      field: label,
+    });
+  }
   if (!isPlainObject(schema)) {
     throw new NetworkValidationError(`Schema at ${label} must be an object.`, { field: label });
   }
@@ -57,6 +144,37 @@ function validatePropertySchema(schema, label) {
       { field: label },
     );
   }
+  if (schema["x-mcp-header"] !== undefined) {
+    const headerName = schema["x-mcp-header"];
+    if (!reachable) {
+      throw new NetworkValidationError(
+        `Schema x-mcp-header at ${label} is not statically reachable from the root via properties.`,
+        { field: label },
+      );
+    }
+    if (typeof headerName !== "string" || !HEADER_TOKEN_PATTERN.test(headerName)) {
+      throw new NetworkValidationError(
+        `Schema x-mcp-header at ${label} must be a non-empty HTTP field-name token.`,
+        { field: label },
+      );
+    }
+    if (schema.type !== "string" && schema.type !== "integer" && schema.type !== "boolean") {
+      throw new NetworkValidationError(
+        `Schema x-mcp-header at ${label} requires a string, integer, or boolean type.`,
+        { field: label },
+      );
+    }
+    if (ctx !== null) {
+      const lowered = headerName.toLowerCase();
+      if (ctx.headerNames.has(lowered)) {
+        throw new NetworkValidationError(
+          `Schema x-mcp-header "${headerName}" at ${label} duplicates an earlier annotation (case-insensitive).`,
+          { field: label },
+        );
+      }
+      ctx.headerNames.add(lowered);
+    }
+  }
   if (schema.enum !== undefined) {
     if (!Array.isArray(schema.enum) || schema.enum.length === 0) {
       throw new NetworkValidationError(
@@ -64,9 +182,20 @@ function validatePropertySchema(schema, label) {
         { field: label },
       );
     }
+    // Enum entries must be able to match the declared type; otherwise the
+    // schema is contradictory and would silently narrow accepted values.
+    for (const entry of schema.enum) {
+      if (!typeMatches(entry, schema.type)) {
+        throw new NetworkValidationError(
+          `Schema enum at ${label} contains a value that cannot match type ${schema.type}.`,
+          { field: label },
+        );
+      }
+    }
   }
   if (schema.type === "array" && schema.items !== undefined) {
-    validatePropertySchema(schema.items, `${label}.items`);
+    // Annotations under `items` are not statically reachable via properties.
+    validatePropertySchema(schema.items, `${label}.items`, depth + 1, ctx, false);
   }
   if (schema.type === "array" && schema.properties !== undefined) {
     throw new NetworkValidationError(
@@ -82,7 +211,7 @@ function validatePropertySchema(schema, label) {
       );
     }
     if (schema.properties !== undefined) {
-      validateProperties(schema.properties, label);
+      validateProperties(schema.properties, label, depth + 1, ctx, reachable);
     }
     if (schema.required !== undefined) {
       validateRequired(schema.required, schema.properties, label);
@@ -101,7 +230,7 @@ function validatePropertySchema(schema, label) {
  * @param {unknown} properties
  * @param {string} label
  */
-function validateProperties(properties, label) {
+function validateProperties(properties, label, depth = 0, ctx = null, reachable = true) {
   if (!isPlainObject(properties)) {
     throw new NetworkValidationError(
       `Schema properties at ${label} must be an object.`,
@@ -109,7 +238,7 @@ function validateProperties(properties, label) {
     );
   }
   for (const [name, propertySchema] of Object.entries(properties)) {
-    validatePropertySchema(propertySchema, `${label}.properties.${name}`);
+    validatePropertySchema(propertySchema, `${label}.properties.${name}`, depth, ctx, reachable);
   }
 }
 
@@ -177,7 +306,7 @@ export function validateParametersSchema(parameters, label = "parameters") {
       { field: label },
     );
   }
-  validateProperties(parameters.properties, label);
+  validateProperties(parameters.properties, label, 0, { headerNames: new Set() }, true);
   if (parameters.description !== undefined && typeof parameters.description !== "string") {
     throw new NetworkValidationError(
       `Parameters description at ${label} must be a string.`,

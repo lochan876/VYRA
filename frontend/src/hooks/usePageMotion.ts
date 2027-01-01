@@ -1,4 +1,4 @@
-import type { VyraRoute } from './useRouter'
+﻿import type { VyraRoute } from './useRouter'
 
 const ROUTE_BEAM_MAP: Record<VyraRoute, number> = {
   '/': 0.0,
@@ -9,6 +9,7 @@ const ROUTE_BEAM_MAP: Record<VyraRoute, number> = {
   '/features': 0.7,
   '/product': 0.85,
   '/access': 1.0,
+    '/workspace': 1.0,
 }
 
 export function usePageMotion(route: VyraRoute) {
@@ -16,3 +17,4 @@ export function usePageMotion(route: VyraRoute) {
   const isQuiet = route !== '/'
   return { beam, isQuiet }
 }
+

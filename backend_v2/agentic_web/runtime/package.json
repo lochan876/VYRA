@@ -1,7 +1,7 @@
 {
   "name": "vyra-browser-runtime",
-  "version": "0.5.0",
-  "description": "VYRA public browser runtime: publication loading/validation (Phase 4) and controlled multi-agent delegation (Phase 5).",
+  "version": "0.8.0",
+  "description": "VYRA public browser runtime: publication loading/validation (Phase 4), controlled multi-agent delegation (Phase 5), caller-managed capabilities (Phase 6), approval-gated peer-network interoperability (Phase 7), general consent engine (Phase 8), and browser-local WebLLM inference provider (Phase 9).",
   "type": "module",
   "private": true,
   "engines": {

@@ -217,14 +217,22 @@ CORS_ORIGINS=https://your-frontend.example.com
 - **Process**: run `uvicorn main:app --host 0.0.0.0 --port $PORT` (or a
   comparable ASGI server) behind the provider's HTTPS proxy. HTTPS is
   terminated by the hosting provider or your reverse proxy.
+- **Document API exposure (Phase 10)**: there is no authentication yet, so
+  `/api/v1/documents*` rejects non-loopback clients with 403 by default
+  (`DOCUMENT_API_ALLOW_REMOTE=false`), regardless of the bind address
+  above. Do not enable that flag until authentication and per-user
+  ownership enforcement are implemented; browser-side consent is not
+  backend authentication.
 - **Readiness**: point load balancers / health checks at `GET
   /api/v1/health/ready` (database-aware) and use `GET /health` for
   application-only liveness.
 - **Graceful shutdown**: the application disposes its database connection
   pool on shutdown; the platform's normal SIGTERM handling is sufficient.
-- **File storage**: the API layer never depends on local filesystem
-  persistence; document storage references are abstracted and object storage
-  integration arrives in a later phase.
+- **File storage (Phase 10)**: uploaded documents are stored locally under
+  `DOCUMENT_STORAGE_DIR` (default `var/document-storage`). Keep this directory
+  private and protected; remote document API access remains disabled until
+  authentication and per-user ownership enforcement exist. Object storage
+  integration is a later phase.
 - **Docker is optional** for local development and not required by anything in
   this repository.
 

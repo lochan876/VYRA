@@ -1,20 +1,57 @@
+﻿@import '@fontsource/cormorant-garamond/300.css';
 @import '@fontsource/cormorant-garamond/400.css';
 @import '@fontsource/cormorant-garamond/500.css';
 @import '@fontsource/cormorant-garamond/600.css';
+@import '@fontsource/cormorant-garamond/700.css';
+@import '@fontsource/cormorant-garamond/400-italic.css';
+@import '@fontsource/inter-tight/300.css';
 @import '@fontsource/inter-tight/400.css';
 @import '@fontsource/inter-tight/500.css';
 @import '@fontsource/inter-tight/600.css';
+@import '@fontsource/inter-tight/700.css';
 
 :root {
-  --bg-ivory: #f2efe6;
-  --fg-forest: #1f3629;
-  --accent-sage: #5c7868;
-  --deep-botanical: #113725;
-  --surface-card: rgba(242, 239, 230, 0.88);
-  --surface-dark: #113725;
-  --border-sage: rgba(92, 120, 104, 0.28);
-  --font-serif: 'Cormorant Garamond', Georgia, serif;
-  --font-sans: 'Inter Tight', -apple-system, BlinkMacSystemFont, sans-serif;
+  /* Nature Intelligence palette
+     warm ivory ground, forest green type, sage supporting neutrals.
+     Token names are kept from the previous theme so call sites stay stable;
+     the values now carry the forest-green identity. */
+  --ivory: #f2efe6;
+  --champagne: #e4e3d2;
+  --bronze: #5c7868;
+  --espresso: #1f3629;
+  --chocolate: #2b4736;
+
+  --bronze-bright: #7d9683;
+  --bronze-deep: #3f5a4a;
+  --ivory-deep: #e9e5d8;
+  --hairline: rgba(31, 54, 41, 0.14);
+  --hairline-strong: rgba(31, 54, 41, 0.26);
+  --hairline-light: rgba(226, 232, 216, 0.2);
+
+  --ink: var(--espresso);
+  --ink-soft: #40584a;
+  --ink-muted: #556b5f;   /* 5.0:1 on ivory â€” was #6b8274 at 3.6:1 */
+  --ink-inverse: #eef1e4;
+  --ink-inverse-soft: rgba(238, 241, 228, 0.74);
+
+  --serif: 'Cormorant Garamond Variable', 'Iowan Old Style', 'Times New Roman', serif;
+  --sans: 'Inter Tight Variable', 'Inter', system-ui, -apple-system, sans-serif;
+
+  --page-x: clamp(20px, 5.2vw, 88px);
+  --max-width: 1440px;
+  --nav-height: 84px;
+
+  --ease-out: cubic-bezier(0.16, 0.84, 0.28, 1);
+  --ease-soft: cubic-bezier(0.32, 0.72, 0.24, 1);
+
+  font-family: var(--sans);
+  font-size: 16px;
+  line-height: 1.55;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  color-scheme: light;
 }
 
 *,
@@ -23,15 +60,41 @@
   box-sizing: border-box;
 }
 
-html,
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+
 body {
   margin: 0;
+  min-height: 100svh;
+  background: var(--ivory);
+  color: var(--ink);
+  overflow-x: hidden;
+}
+
+#root {
+  min-height: 100svh;
+  isolation: isolate;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+figure,
+blockquote,
+dl,
+dd {
+  margin: 0;
+}
+
+ul,
+ol {
+  margin: 0;
   padding: 0;
-  background-color: var(--bg-ivory);
-  color: var(--fg-forest);
-  font-family: var(--font-sans);
-  overflow-x: clip;
-  -webkit-font-smoothing: antialiased;
+  list-style: none;
 }
 
 a {
@@ -41,5 +104,56 @@ a {
 
 button,
 input {
-  font-family: inherit;
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+img,
+svg {
+  display: block;
+  max-width: 100%;
+}
+
+::selection {
+  background: rgba(92, 120, 104, 0.26);
+  color: var(--espresso);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--bronze);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
 }

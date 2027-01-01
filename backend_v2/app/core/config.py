@@ -43,6 +43,24 @@ class Settings(BaseSettings):
         default_factory=lambda: list(_DEFAULT_CORS_ORIGINS)
     )
 
+    # Phase 10 document processing: upload bound and local storage root.
+    # File bytes are stored under DOCUMENT_STORAGE_DIR (never in the
+    # database); only metadata, integrity digests and extracted text are
+    # persisted. The accepted type is fixed to PDF in the service layer.
+    MAX_DOCUMENT_BYTES: int = Field(default=10 * 1024 * 1024, ge=1)
+    DOCUMENT_STORAGE_DIR: str = Field(default="var/document-storage", min_length=1)
+    # Extraction resource bounds (audit F-04): compressed size alone does
+    # not bound decompression work, so page count and extracted text
+    # length are capped independently; violations reject before storage.
+    MAX_DOCUMENT_PAGES: int = Field(default=500, ge=1)
+    MAX_EXTRACTED_TEXT_CHARS: int = Field(default=1_000_000, ge=1)
+    # Audit F-01: the document API has no authentication yet and is
+    # restricted to loopback clients by default. This flag exists only so
+    # a future authenticated deployment can lift the restriction
+    # deliberately; it must never be enabled for an unauthenticated
+    # network-exposed deployment.
+    DOCUMENT_API_ALLOW_REMOTE: bool = False
+
     @field_validator("ENVIRONMENT", mode="before")
     @classmethod
     def normalize_environment(cls, value: Any) -> Any:

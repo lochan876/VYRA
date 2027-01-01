@@ -1,104 +1,125 @@
 import { useEffect, useState } from 'react'
-import type { VyraRoute } from '../hooks/useRouter'
-import { VYRA_PAGES } from '../hooks/useRouter'
-import { PageLink } from './PageLink'
+import { Mark } from './Mark'
+import { ROUTES, type RouteId } from '../router'
 
-interface NavigationProps {
-  currentRoute: VyraRoute
-  onNavigate: (route: VyraRoute) => void
+type NavigationProps = {
+  theme: 'light' | 'dark'
+  activeSection: RouteId
+  onNavigate: (id: RouteId) => void
 }
 
-export function Navigation({ currentRoute, onNavigate }: NavigationProps) {
+/** The four movements the bar shows; the sheet carries the full index. */
+const PRIMARY: RouteId[] = ['intro', 'problem', 'method', 'product']
+
+const byId = (id: RouteId) => ROUTES.find((route) => route.id === id)!
+
+export function Navigation({ theme, activeSection, onNavigate }: NavigationProps) {
+  const [open, setOpen] = useState(false)
+  // Closing the sheet belongs to navigation, not to a state-syncing effect: the
+  // sheet remembers which route it was opened for and is considered shut the
+  // moment the route moves on.
+  const [openedFor, setOpenedFor] = useState(activeSection)
+  // Pages taller than the viewport still scroll, so the bar keeps its blurred
+  // state for content passing underneath it.
   const [scrolled, setScrolled] = useState(false)
-  const [menuOpen, setMenuOpen] = useState(false)
 
   useEffect(() => {
+    // A single boolean, so there is nothing to batch: React bails out when the
+    // value is unchanged, and no per-frame work happens either way.
     const onScroll = () => setScrolled(window.scrollY > 24)
     onScroll()
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => window.removeEventListener('scroll', onScroll)
   }, [])
+  if (openedFor !== activeSection) {
+    setOpenedFor(activeSection)
+    setOpen(false)
+  }
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false)
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
 
-  const currentIndex = Math.max(
-    0,
-    VYRA_PAGES.findIndex((p) => p.route === currentRoute)
-  )
+  const darkText = theme === 'dark'
+
+  const go = (id: RouteId) => (event: React.MouseEvent<HTMLAnchorElement>) => {
+    // Let modified clicks fall through to the browser (new tab, new window).
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+    event.preventDefault()
+    onNavigate(id)
+    setOpen(false)
+  }
 
   return (
-    <>
-      <header className={`vyra-nav${scrolled ? ' is-scrolled' : ''}`}>
-        <PageLink to="/" onNavigate={onNavigate} className="vyra-nav__brand">
-          <img src="/vyra-mark.svg" alt="VYRA mark" width={26} height={26} />
-          <span>VYRA</span>
-        </PageLink>
+    <header
+      className={`vyra-nav${scrolled ? ' is-scrolled' : ''}${
+        darkText ? ' is-on-dark' : ''
+      }${open ? ' is-open' : ''}`}
+    >
+      <a className="vyra-nav__brand" href="/" aria-label="VYRA — home" onClick={go('hero')}>
+        <Mark className="vyra-nav__mark" />
+        <span className="vyra-nav__word">{'VYRA'}</span>
+      </a>
 
-        <nav className="vyra-nav__links" aria-label="Primary pages">
-          {VYRA_PAGES.map((p) => (
-            <PageLink
-              key={p.route}
-              to={p.route}
-              onNavigate={onNavigate}
-              className={`vyra-nav__link${currentRoute === p.route ? ' is-active' : ''}`}
-            >
-              {p.label}
-            </PageLink>
-          ))}
-        </nav>
+      <nav className="vyra-nav__links" aria-label="Primary">
+        {PRIMARY.map((id) => (
+          <a
+            key={id}
+            href={byId(id).path}
+            aria-current={activeSection === id ? 'page' : undefined}
+            className={`vyra-nav__link${activeSection === id ? ' is-active' : ''}`}
+            onClick={go(id)}
+          >
+            {byId(id).label}
+          </a>
+        ))}
+      </nav>
 
+      <div className="vyra-nav__actions">
+        <a className="vyra-nav__cta" href={byId('invitation').path} onClick={go('invitation')}>
+          Request access
+        </a>
         <button
           type="button"
-          className="vyra-nav__toggle"
-          onClick={() => setMenuOpen(true)}
+          className="vyra-nav__burger"
+          aria-expanded={open}
+          aria-controls="vyra-nav-sheet"
+          onClick={() => setOpen((value) => !value)}
         >
-          Pages
+          <span className="vyra-nav__burger-label">{open ? 'Close' : 'Menu'}</span>
+          <span className="vyra-nav__burger-bars" aria-hidden="true">
+            <i />
+            <i />
+          </span>
         </button>
-      </header>
+      </div>
 
-      <aside className="vyra-rail" aria-label="Page progression">
-        {VYRA_PAGES.map((p, idx) => (
-          <button
-            key={p.route}
-            type="button"
-            title={p.label}
-            aria-label={`Go to ${p.label}`}
-            className={`vyra-rail__dot${idx === currentIndex ? ' is-active' : ''}`}
-            onClick={() => onNavigate(p.route)}
-          />
-        ))}
-      </aside>
+      <button
+        type="button"
+        className="vyra-nav__scrim"
+        tabIndex={-1}
+        aria-hidden="true"
+        onClick={() => setOpen(false)}
+        hidden={!open}
+      />
 
-      {menuOpen ? (
-        <div className="vyra-mobile-sheet" role="dialog" aria-label="Page index">
-          <button
-            type="button"
-            className="vyra-mobile-sheet__close"
-            onClick={() => setMenuOpen(false)}
+      <div id="vyra-nav-sheet" className="vyra-nav__sheet" hidden={!open}>
+        {ROUTES.map((route) => (
+          <a
+            key={route.id}
+            href={route.path}
+            aria-current={activeSection === route.id ? 'page' : undefined}
+            onClick={go(route.id)}
           >
-            Close
-          </button>
-          {VYRA_PAGES.map((p) => (
-            <button
-              key={p.route}
-              type="button"
-              className="vyra-mobile-sheet__item"
-              onClick={() => {
-                setMenuOpen(false)
-                onNavigate(p.route)
-              }}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </>
+            {route.label}
+          </a>
+        ))}
+      </div>
+    </header>
   )
 }

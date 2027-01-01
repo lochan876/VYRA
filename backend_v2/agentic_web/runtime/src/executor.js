@@ -1,4 +1,5 @@
-// Runtime execution with controlled multi-agent orchestration (Phases 4-5).
+// Runtime execution with controlled multi-agent orchestration (Phases 4-5)
+// and capability execution (Phase 6).
 //
 // `createRuntime` binds one validated publication to one caller-supplied
 // inference provider and a caller execution policy. Network-declared limits
@@ -29,6 +30,7 @@
 
 import {
   CancelledError,
+  CapabilityError,
   DelegationError,
   ExecutionError,
   InputValidationError,
@@ -36,7 +38,10 @@ import {
   VyraRuntimeError,
   isAbortError,
 } from "./errors.js";
+import { createApprovalManager } from "./approval.js";
+import { createCapabilityService } from "./capability-service.js";
 import {
+  extractCapabilityCall,
   extractDelegationRequest,
   normalizeSpecialistOutput,
   validateDelegationExactness,
@@ -59,6 +64,10 @@ const DEFAULT_MAX_DELEGATION_DEPTH = 1;
  *   execution (default 1; 0 disables delegation). Phase 5 topology is
  *   front agent -> declared specialist -> front agent, so values above 1
  *   do not enable deeper chains.
+ * @property {number} [maxCapabilityCalls] Maximum capability executions
+ *   per execution (default 16; each also consumes the shared step budget).
+ * @property {string[]} [allowedCapabilities] Caller allowlist of capability
+ *   ids; when supplied, only listed capabilities are visible/executable.
  * @property {(event: object) => void} [onEvent] Optional lifecycle observer.
  *   Events carry identifiers and counters only, never input or output text.
  *   A throwing observer is ignored so telemetry cannot break execution.
@@ -92,6 +101,8 @@ function readPolicy(policy) {
     maxHistoryChars = 20_000,
     maxConcurrentExecutions = 1,
     maxExecutionMs,
+    maxCapabilityCalls = 16,
+    allowedCapabilities,
     onEvent,
   } = policy;
   if (maxSteps !== undefined && (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 1000)) {
@@ -157,6 +168,22 @@ function readPolicy(policy) {
       "POLICY_INVALID",
     );
   }
+  if (!Number.isInteger(maxCapabilityCalls) || maxCapabilityCalls < 0 || maxCapabilityCalls > 1000) {
+    throw new ExecutionError(
+      "Policy maxCapabilityCalls must be an integer between 0 and 1000.",
+      "POLICY_INVALID",
+    );
+  }
+  if (
+    allowedCapabilities !== undefined &&
+    (!Array.isArray(allowedCapabilities) ||
+      allowedCapabilities.some((id) => typeof id !== "string" || id.trim() === ""))
+  ) {
+    throw new ExecutionError(
+      "Policy allowedCapabilities must be an array of capability id strings.",
+      "POLICY_INVALID",
+    );
+  }
   if (onEvent !== undefined && typeof onEvent !== "function") {
     throw new ExecutionError("Policy onEvent must be a function.", "POLICY_INVALID");
   }
@@ -169,6 +196,8 @@ function readPolicy(policy) {
     maxHistoryChars,
     maxConcurrentExecutions,
     maxExecutionMs,
+    maxCapabilityCalls,
+    allowedCapabilities: allowedCapabilities ? Object.freeze([...allowedCapabilities]) : undefined,
     onEvent,
   };
 }
@@ -217,8 +246,18 @@ function serializedSize(raw) {
  *   effectiveMaxSteps: number, createSession: Function}}
  */
 export function createRuntime(options = {}) {
-  const { publication, provider } = options;
+  const { publication, provider, capabilities, approvals, capabilityFetch } = options;
   const policy = readPolicy(options.policy);
+
+  // Phase 6: caller-managed capability service (site actions + MCP). The
+  // runtime shares the session step budget, invocation timeout, deadline,
+  // and caller cancellation signal with capability executions. The service
+  // is constructed per runtime (approvals are per-runtime secrets/decisions,
+  // never shared with capability providers).
+  const capabilityService =
+    capabilities !== undefined || approvals !== undefined || capabilityFetch !== undefined
+      ? createCapabilityService({ registry: capabilities, approvals, fetchFn: capabilityFetch })
+      : null;
 
   if (!isPlainObject(publication) || !isPlainObject(publication.network)) {
     throw new ExecutionError(
@@ -477,6 +516,32 @@ export function createRuntime(options = {}) {
               });
             }),
           ),
+          // Phase 6: capability descriptors visible to the front agent
+          // (id/name/description/inputSchema only — never handlers or
+          // bindings). Only the front agent sees capabilities; a specialist
+          // never does. Absent entirely when no capability service exists.
+          ...(stage === "front_agent" && capabilityService !== null
+            ? {
+                capabilities: Object.freeze(
+                  capabilityService
+                    .listCapabilities()
+                    .filter(
+                      (descriptor) =>
+                        policy.allowedCapabilities === undefined ||
+                        policy.allowedCapabilities.includes(descriptor.id),
+                    )
+                    .map((descriptor) =>
+                      Object.freeze({
+                        id: descriptor.id,
+                        name: descriptor.name,
+                        description: descriptor.description,
+                        inputSchema: descriptor.inputSchema,
+                        effect: descriptor.effect,
+                      }),
+                    ),
+                ),
+              }
+            : {}),
         };
 
         emit({ type: "execution.started", sessionId, agent: agentName, stage, step });
@@ -574,7 +639,7 @@ export function createRuntime(options = {}) {
         }
       }
 
-      function completeResult(text, specialistOutput) {
+      function completeResult(text, specialistOutput, capabilityResults = []) {
         executionsCompleted += 1;
         appendHistory(text);
         return Object.freeze({
@@ -584,6 +649,7 @@ export function createRuntime(options = {}) {
           output: Object.freeze({ text }),
           specialistOutput: specialistOutput ?? null,
           delegated: specialistOutput !== null && specialistOutput !== undefined,
+          capabilityResults: Object.freeze([...capabilityResults]),
           stepsUsed,
           sessionId,
           outcome: "succeeded",
@@ -591,16 +657,98 @@ export function createRuntime(options = {}) {
         });
       }
 
-      // Stage 1: front agent (final text, or one delegation request).
-      const frontRaw = await callProvider({
+      // Stage 1: front agent (final text, one delegation request, or one or
+      // more capability proposals). Capability proposals are handled by a
+      // bounded loop BEFORE delegation is considered: each proposal consumes
+      // one shared step plus one follow-up front invocation, so the loop is
+      // fenced by both maxCapabilityCalls and the shared step budget. The
+      // model supplies only the capability id and arguments; resolution,
+      // validation, authorization, approval, and dispatch happen in the
+      // caller-side capability service.
+      let frontRaw = await callProvider({
         agentName: validated.frontMan,
         stage: "front_agent",
         input,
         includeHistory: true,
       });
+      const capabilityResults = [];
+      let capabilityCalls = 0;
+      while (capabilityService !== null) {
+        const call = extractCapabilityCall(frontRaw);
+        if (call === null) break;
+        if (typeof call.id !== "string" || call.id.trim() === "") {
+          throw new CapabilityError(
+            "Capability proposal must name a capability id.",
+            "CAPABILITY_INVALID_PROPOSAL",
+            { from: validated.frontMan },
+          );
+        }
+        if (capabilityCalls >= policy.maxCapabilityCalls) {
+          throw new CapabilityError(
+            "Capability call limit reached for this execution; no further capabilities were executed.",
+            "CAPABILITY_LIMIT_EXCEEDED",
+            { from: validated.frontMan, agent: call.id },
+          );
+        }
+        if (stepsUsed >= effectiveMaxSteps) {
+          throw new ExecutionError(
+            `Execution step limit (${effectiveMaxSteps}) exceeded for this session.`,
+            "EXECUTION_LIMIT_EXCEEDED",
+          );
+        }
+        stepsUsed += 1;
+        capabilityCalls += 1;
+        emit({
+          type: "capability.started",
+          sessionId,
+          from: validated.frontMan,
+          capability: call.id,
+          step: stepsUsed,
+        });
+        let capabilityTimeoutMs = policy.timeoutMs;
+        if (deadlineAt !== null) {
+          const remainingMs = deadlineAt - Date.now();
+          if (remainingMs <= 0) {
+            const timeoutError = new ExecutionError(
+              "Execution exceeded its total elapsed time bound.",
+              "EXECUTION_TIMEOUT",
+            );
+            timeoutError.outcome = "timeout";
+            throw timeoutError;
+          }
+          capabilityTimeoutMs = Math.min(capabilityTimeoutMs, remainingMs);
+        }
+        const capabilityResult = await capabilityService.executeCapability(call, {
+          signal: callerSignal,
+          timeoutMs: capabilityTimeoutMs,
+          allowedCapabilities: policy.allowedCapabilities,
+          maxResultChars: policy.maxResponseChars,
+        });
+        capabilityResults.push(capabilityResult);
+        emit({
+          type: "capability.completed",
+          sessionId,
+          from: validated.frontMan,
+          capability: call.id,
+          effect: capabilityResult.effect,
+          outcome: capabilityResult.outcome,
+          step: stepsUsed,
+        });
+        frontRaw = await callProvider({
+          agentName: validated.frontMan,
+          stage: "front_agent_capability",
+          input,
+          toolResult: capabilityResult,
+        });
+      }
+
       const delegation = extractDelegationRequest(frontRaw);
       if (delegation === null) {
-        return completeResult(finalText(frontRaw, validated.frontMan, "front_agent"), null);
+        return completeResult(
+          finalText(frontRaw, validated.frontMan, "front_agent"),
+          null,
+          capabilityResults,
+        );
       }
 
       // Validate the delegation before any specialist invocation.
@@ -682,6 +830,13 @@ export function createRuntime(options = {}) {
           { from: targetName, agent: targetName },
         );
       }
+      if (extractCapabilityCall(specialistRaw) !== null) {
+        throw new CapabilityError(
+          "Only the front agent may propose capabilities; specialist capability proposals were rejected.",
+          "CAPABILITY_INVALID_PROPOSAL",
+          { from: targetName, agent: targetName },
+        );
+      }
       if (serializedSize(specialistRaw) > policy.maxResponseChars) {
         throw new DelegationError(
           "Specialist output exceeded the maximum accepted size.",
@@ -712,9 +867,17 @@ export function createRuntime(options = {}) {
           { from: validated.frontMan, agent: targetName },
         );
       }
+      if (extractCapabilityCall(finalRaw) !== null) {
+        throw new CapabilityError(
+          "Capabilities may only be proposed by the front agent before delegation; the post-delegation proposal was rejected.",
+          "CAPABILITY_INVALID_PROPOSAL",
+          { from: validated.frontMan, agent: targetName },
+        );
+      }
       return completeResult(
         finalText(finalRaw, validated.frontMan, "front_agent_final"),
         specialistOutput,
+        capabilityResults,
       );
     }
 
@@ -738,11 +901,55 @@ export function createRuntime(options = {}) {
     });
   }
 
+  function requireCapabilityService() {
+    if (capabilityService === null) {
+      throw new CapabilityError(
+        "No capability service is configured for this runtime. Pass `capabilities` (a registry), `approvals`, or `capabilityFetch` to createRuntime to enable site actions and MCP tools.",
+        "CAPABILITY_NOT_CONFIGURED",
+      );
+    }
+    return capabilityService;
+  }
+
   return Object.freeze({
     publication,
     provider,
     policy: Object.freeze({ ...policy }),
     effectiveMaxSteps,
     createSession,
+    capabilityService,
+    /**
+     * Register a website-owned site action. The descriptor fixes the
+     * capability id, effect classification, and argument schema before any
+     * model proposal exists; the handler is trusted caller code and is
+     * never exposed to the model or to capability descriptors.
+     */
+    registerCapability(descriptor, handler) {
+      return requireCapabilityService().registry.registerSiteAction(descriptor, handler);
+    },
+    /** Public capability discovery listing (no handlers or bindings). */
+    listCapabilities() {
+      return capabilityService === null ? Object.freeze([]) : capabilityService.listCapabilities();
+    },
+    /**
+     * Register an MCP server. Requires prior explicit user approval
+     * identifying the server and its origin/purpose BEFORE any contact;
+     * discovered tools are registered but remain unauthorized until the
+     * caller approves them (per policy `allowedCapabilities` and/or the
+     * approval manager). Returns the approved server summary plus the
+     * discovered tool descriptors.
+     */
+    registerMcpServer(config, options) {
+      // Registration timeout defaults to the execution policy timeout (one
+      // deadline across approval/initialize/discovery) unless the caller
+      // configures timeoutMs directly or via clientOptions.timeoutMs.
+      const opts = options ?? {};
+      const timeoutMs = opts.timeoutMs ?? opts.clientOptions?.timeoutMs ?? policy.timeoutMs;
+      return requireCapabilityService().registerMcpServer(config, { ...opts, timeoutMs });
+    },
+    /** Close an MCP server session and unregister its tools. */
+    closeMcpServer(serverId, options) {
+      return requireCapabilityService().closeMcpServer(serverId, options);
+    },
   });
 }

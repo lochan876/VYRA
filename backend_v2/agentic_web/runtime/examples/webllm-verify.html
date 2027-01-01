@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VYRA WebLLM Verification (Phase 9)</title>
+  <!--
+    Phase 9 real-browser verification page (not the project frontend).
+    Serve backend_v2/agentic_web statically (e.g. `python -m http.server`
+    in that directory) and open /runtime/examples/webllm-verify.html.
+    Requires a WebGPU-capable browser (current Chrome/Edge) in a secure
+    context (localhost or HTTPS). First run downloads the declared local
+    model (Qwen2.5-0.5B-Instruct-q4f16_1-MLC) and the @mlc-ai/web-llm
+    package; inference itself is on-device afterwards. The consent
+    prompt before download is the Phase 8 gate wired into the provider.
+    SYNTHETIC TEXT ONLY — never paste real patient data into this page.
+  -->
+  <script type="importmap">
+    {
+      "imports": {
+        "vyra-runtime": "../src/browser.js",
+        "@mlc-ai/web-llm": "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm"
+      }
+    }
+  </script>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 52rem; }
+    label { display: block; margin-top: 0.75rem; }
+    input, textarea { width: 100%; box-sizing: border-box; }
+    pre { white-space: pre-wrap; background: #f4f4f4; padding: 1rem; }
+    .banner { background: #fff3cd; padding: 0.5rem 1rem; }
+  </style>
+</head>
+<body>
+  <h1>VYRA WebLLM verification (Phase 9)</h1>
+  <p class="banner">Synthetic test text only. Do not enter real patient data.</p>
+  <label>
+    Publication base URL
+    <input id="publicationBase" value="../../public/" />
+  </label>
+  <label>
+    Request
+    <textarea id="request" rows="6">Explain the terminology in this report.
+
+REPORT TEXT
+Haemoglobin A1c: 42 mmol/mol</textarea>
+  </label>
+  <p><button id="run" type="button">Run browser-local inference</button></p>
+  <pre id="status" aria-live="polite"></pre>
+  <pre id="output" aria-live="polite"></pre>
+
+  <script type="module">
+    import {
+      loadPublication,
+      createRuntime,
+      createConsentManager,
+      createWebLlmProvider,
+    } from "vyra-runtime";
+
+    const status = document.getElementById("status");
+    const output = document.getElementById("output");
+
+    // Phase 8 consent gate: the approver is the user, via a native dialog.
+    // The context carries metadata only (model id), never report text.
+    const consentManager = createConsentManager({
+      approver: (context) => {
+        if (context.type === "model_download") {
+          return window.confirm(
+            `Download the browser-local model "${context.modelId}"? ` +
+              "Weights are fetched once (network), then inference runs " +
+              "entirely on this device. No data leaves the browser."
+          );
+        }
+        return window.confirm(`Allow protected operation "${context.type}"?`);
+      },
+    });
+
+    document.getElementById("run").addEventListener("click", async () => {
+      output.textContent = "";
+      try {
+        status.textContent = "Loading publication...";
+        const publication = await loadPublication({
+          baseUrl: document.getElementById("publicationBase").value,
+        });
+        const provider = createWebLlmProvider({
+          consentManager,
+          onProgress: (report) => {
+            status.textContent = `Model: ${report.text ?? "loading..."}`;
+          },
+        });
+        const runtime = createRuntime({
+          publication,
+          provider,
+          // Generous bounds: first complete() includes model download+load.
+          policy: { maxSteps: 8, maxDelegationDepth: 1, timeoutMs: 600_000, maxExecutionMs: 600_000 },
+        });
+        status.textContent = "Running (first run downloads the model)...";
+        const result = await runtime.createSession().execute({
+          request: document.getElementById("request").value,
+        });
+        status.textContent = "Done.";
+        output.textContent = JSON.stringify(
+          {
+            delegated: result.delegated,
+            output: result.output?.text ?? result.output,
+            specialistOutput: result.specialistOutput,
+          },
+          null,
+          2,
+        );
+      } catch (error) {
+        // Error messages never contain report text or credentials.
+        status.textContent = `Error (${error.code ?? "ERROR"}): ${error.message}`;
+      }
+    });
+  </script>
+</body>
+</html>

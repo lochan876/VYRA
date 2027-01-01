@@ -30,11 +30,10 @@
 // string (or an object with a non-empty string `text`) for a front-agent
 // final response is treated by the runtime as a malformed provider response.
 //
-// Phase 4 ships two providers:
-// - `createWebLlmProvider` declares the `browser://webllm` adapter contract
-//   required by the Phase 3 publication. It performs no inference yet: the
-//   browser-local WebLLM integration belongs to Phase 9, and calling it fails
-//   loudly instead of pretending to work.
+// Providers:
+// - `createWebLlmProvider` (implemented in `webllm.js`, Phase 9) serves the
+//   `browser://webllm` adapter contract required by the Phase 3 publication
+//   with real browser-local inference; failures are classified and loud.
 // - `createDeterministicTestProvider` is a test-only provider for automated
 //   runtime tests. It is never installed as a default or fallback.
 
@@ -83,29 +82,18 @@ export function normalizeProviderResult(result) {
  * Create the provider for the Phase 3 declaration
  * `llm_router.base_url: "browser://webllm"`.
  *
- * This is a contract stub for Phase 9: it identifies the adapter boundary
- * (browser-local model declared by the network's `llm_config`) but does not
- * load a model and does not fall back to any other inference route.
+ * Implemented in Phase 9 (`webllm.js`): real browser-local inference behind
+ * this contract — declared-model loading with WebGPU/secure-context checks
+ * and optional Phase 8 consent gating, bounded generation with
+ * AbortSignal/timeout handling, and classified errors. There is no mock
+ * or paid fallback: when the browser-local path cannot run, the call
+ * fails loudly with a `WEBLLM_*` ProviderError code.
  *
- * @param {object} [options]
- * @param {string} [options.modelName] Declared model identifier, for logging.
- * @returns {InferenceProvider}
+ * @param {object} [options] See `webllm.js` for the full option list
+ *   (modelName, engineFactory test seam, consentManager, timeouts).
+ * @returns {InferenceProvider & { dispose(): Promise<void> }}
  */
-export function createWebLlmProvider(options = {}) {
-  const modelName = options.modelName;
-  return Object.freeze({
-    id: "browser-webllm",
-    baseUrl: "browser://webllm",
-    modelName: typeof modelName === "string" ? modelName : undefined,
-    async complete() {
-      throw new ProviderError(
-        "Browser-local WebLLM inference is not implemented in this phase; " +
-          "no inference was attempted and no fallback provider was used.",
-        "WEBLLM_NOT_IMPLEMENTED",
-      );
-    },
-  });
-}
+export { createWebLlmProvider, DEFAULT_WEBLLM_MODEL_ID } from "./webllm.js";
 
 /**
  * Create a deterministic provider for automated tests only.
